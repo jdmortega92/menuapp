@@ -9,7 +9,7 @@ import Boton from '@/components/ui/Boton'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { createClient } from '@/lib/supabase-browser'
-import { urlMenuPublico } from '@/lib/urls'
+import { urlMenuPublico, PUBLIC_HOST } from '@/lib/urls'
 import QRCode from 'qrcode'
 import BottomNav from '@/components/BottomNav'
 
@@ -22,13 +22,16 @@ export default function MiQRPage() {
 
   const restaurante = {
     nombre: rest?.nombre || 'Mi restaurante',
-    slug: rest?.slug || 'mi-restaurante',
+    slug: rest?.slug || '',
   }
-  const urlBase = 'menuapp.co'
-  const urlMenu = `${urlBase}/${restaurante.slug}`
+  // Sin restaurante cargado con slug real no hay QR ni acciones: un QR impreso
+  // con un slug inventado no se puede corregir.
+  const hayQR = restaurante.slug !== ''
   const qrCanvasRef = useRef<HTMLCanvasElement>(null)
   const [qrGenerado, setQrGenerado] = useState(false)
-  const urlCompleta = urlMenuPublico(restaurante.slug)
+  // Lo codificado y lo mostrado salen de la misma fuente (lib/urls).
+  const urlCompleta = hayQR ? urlMenuPublico(restaurante.slug) : ''
+  const urlMenu = urlCompleta.replace(/^https:\/\//, '')
 
   /**
    * Marca el menú como compartido en la base de datos.
@@ -49,14 +52,14 @@ export default function MiQRPage() {
   }
 
   useEffect(() => {
-    if (qrCanvasRef.current && restaurante.slug) {
+    if (qrCanvasRef.current && hayQR) {
       QRCode.toCanvas(qrCanvasRef.current, urlCompleta, {
         width: 200,
         margin: 2,
         color: { dark: '#1A1A18', light: '#FFFFFF' },
       }, () => setQrGenerado(true))
     }
-  }, [restaurante.slug, urlCompleta])
+  }, [hayQR, urlCompleta])
 
   // Marca el QR como generado en la base de datos al visitar esta página por primera vez.
   // Esto completa automáticamente el paso "Genera tu código QR" del onboarding.
@@ -77,6 +80,7 @@ export default function MiQRPage() {
   }, [rest?.id, rest?.qr_generado])
 
   function descargarQR(formato: 'png' | 'svg', url: string, nombre: string) {
+    if (!hayQR) return
     // Descargar el QR cuenta como compartir (el usuario lo va a imprimir/usar)
     marcarMenuComoCompartido()
 
@@ -101,6 +105,7 @@ export default function MiQRPage() {
   }
 
   function compartirEnlace(red: string) {
+    if (!hayQR) return
     const texto = `Mira el menú de ${restaurante.nombre}: ${urlCompleta}`
 
     // Marcar como compartido en el onboarding (fire-and-forget)
@@ -123,6 +128,7 @@ export default function MiQRPage() {
   }, [cargando, usuario, router])
 
   function copiarEnlace() {
+    if (!hayQR) return
     try {
       navigator.clipboard.writeText(urlCompleta)
     } catch {
@@ -164,9 +170,15 @@ export default function MiQRPage() {
         {/* QR grande */}
         <div style={{ padding: '0 20px', marginBottom: '16px' }}>
           <div className="card" style={{ padding: '24px', textAlign: 'center' }}>
-            <div style={{ width: '200px', height: '200px', margin: '0 auto 16px', borderRadius: '12px', overflow: 'hidden', background: 'white', padding: '8px' }}>
-              <canvas ref={qrCanvasRef} style={{ width: '100%', height: '100%' }} />
-            </div>
+            {hayQR ? (
+              <div style={{ width: '200px', height: '200px', margin: '0 auto 16px', borderRadius: '12px', overflow: 'hidden', background: 'white', padding: '8px' }}>
+                <canvas ref={qrCanvasRef} style={{ width: '100%', height: '100%' }} />
+              </div>
+            ) : (
+              <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                No pudimos encontrar tu restaurante. Revisa tu conexión y recarga la página.
+              </div>
+            )}
 
             <div style={{ fontSize: '15px', fontWeight: 500, marginBottom: '4px' }}>{restaurante.nombre}</div>
             <div style={{ fontSize: '13px', color: 'var(--color-accent)', marginBottom: '16px' }}>{urlMenu}</div>
@@ -200,7 +212,7 @@ export default function MiQRPage() {
                 padding: '10px 12px', background: 'var(--bg-tertiary)',
                 fontSize: '13px', color: 'var(--text-secondary)', whiteSpace: 'nowrap',
               }}>
-                {urlBase}/
+                {PUBLIC_HOST}/
               </div>
               <input
                 className="input"
@@ -260,8 +272,8 @@ export default function MiQRPage() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '4px' }}>
-                  <Boton variante="terciario" tamano="sm" onClick={() => descargarQR('png', `${urlCompleta}?qr=mesa${i + 1}`, `mesa-${i + 1}-${restaurante.slug}`)} style={{ padding: '0 8px' }}>PNG</Boton>
-                  <Boton variante="terciario" tamano="sm" onClick={() => descargarQR('svg', `${urlCompleta}?qr=mesa${i + 1}`, `mesa-${i + 1}-${restaurante.slug}`)} style={{ padding: '0 8px' }}>SVG</Boton>
+                  <Boton variante="terciario" tamano="sm" disabled={!hayQR} onClick={() => descargarQR('png', `${urlCompleta}?qr=mesa${i + 1}`, `mesa-${i + 1}-${restaurante.slug}`)} style={{ padding: '0 8px' }}>PNG</Boton>
+                  <Boton variante="terciario" tamano="sm" disabled={!hayQR} onClick={() => descargarQR('svg', `${urlCompleta}?qr=mesa${i + 1}`, `mesa-${i + 1}-${restaurante.slug}`)} style={{ padding: '0 8px' }}>SVG</Boton>
                 </div>
               </div>
             ))}
@@ -286,6 +298,7 @@ export default function MiQRPage() {
 
             {/* Descargar todos */}
             <div onClick={async () => {
+              if (!hayQR) return
               for (let i = 0; i < mesas; i++) {
                 await new Promise(r => setTimeout(r, 300))
                 descargarQR('png', `${urlCompleta}?qr=mesa${i + 1}`, `mesa-${i + 1}-${restaurante.slug}`)
@@ -326,7 +339,7 @@ export default function MiQRPage() {
                 background: 'var(--bg-tertiary)', borderRadius: 'var(--radius-sm)',
                 padding: '12px',
               }}>
-                <div style={{ fontSize: '12px', color: 'var(--color-accent)', marginBottom: '4px' }}>https://{urlMenu}</div>
+                <div style={{ fontSize: '12px', color: 'var(--color-accent)', marginBottom: '4px' }}>{urlCompleta}</div>
                 <div style={{ fontSize: '14px', fontWeight: 500, marginBottom: '2px' }}>{restaurante.nombre}</div>
                 <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Menú digital · Ve los platos y pide por WhatsApp</div>
               </div>
