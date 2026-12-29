@@ -4,7 +4,10 @@ import { useState, useEffect, useRef } from 'react'
 import { Check, X } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import MetodoPago from '@/components/suscripcion/MetodoPago'
+import { estadoRenovacion, type EstadoRenovacion } from '@/lib/renovacion'
+import { textoErrorConfirmacion } from '@/lib/retornoPago'
 import ConfirmarEliminar from '@/components/menu-admin/ConfirmarEliminar'
 import Modal from '@/components/ui/Modal'
 import { useRouter } from 'next/navigation'
@@ -49,11 +52,11 @@ type Confirmacion =
   | { estado: 'aprobado'; plan: string; planExpira: string | null; desbloqueos: FuncionPorActivar[] }
   | { estado: 'en_proceso' }
   | { estado: 'rechazado' }
-  | { estado: 'error' }
+  | { estado: 'error'; texto: string }
 
 export default function SuscripcionPage() {
   const router = useRouter()
-  const { usuario, restaurante: rest, cargando, mutateRestaurante } = useAuth()
+  const { usuario, restaurante: rest, cargando, errorRestaurante, mutateRestaurante } = useAuth()
   const [periodo, setPeriodo] = useState<Periodo>('mensual')
   // QUE plan esta en vuelo, no un booleano global: con un solo flag compartido
   // los tres botones mostraban el label de carga a la vez. null = nada en vuelo.
@@ -123,7 +126,7 @@ export default function SuscripcionPage() {
   // Misma clave SWR que usa MetodoPago: el hook deduplica, asi que esto NO es
   // una segunda consulta ni una segunda fuente de verdad — las dos pintan la
   // misma fila.
-  const { data: fuentePago } = useFuentePago(rest?.id)
+  const { data: fuentePago, error: errorFuente } = useFuentePago(rest?.id)
   // RENOVACION AUTOMATICA REAL, evaluada POR FILA. Exige las DOS cosas: el
   // opt-in del usuario Y una fuente contra la cual cobrar. Un solo flag para
   // todo el mundo seria mentirle a la mitad, y las dos mentiras posibles duelen
@@ -134,7 +137,19 @@ export default function SuscripcionPage() {
   // cobra a nadie, asi que prometer "Se renueva el X" seria mentir aunque la
   // fila tenga el opt-in encendido.
   const cobroHabilitado = cobroAutomaticoHabilitado()
-  const renuevaAutomatico =
+  // CIERRE 6b: "no sé" y "falló" son estados propios (lib/renovacion). Un fallo de
+  // lectura no puede decir "No se renueva", y un cobro fallido no puede seguir
+  // prometiendo "Se renueva el X".
+  const renovacionEstado = estadoRenovacion({
+    cobroHabilitado,
+    cobroAutomatico: Boolean(rest?.cobro_automatico),
+    planExpira: rest?.plan_expira,
+    fuente: fuentePago,
+    falloLectura: !!errorFuente,
+  })
+  // Tras un pago manual la renovación sigue viva para el periodo NUEVO, aunque el
+  // cobro del vigente haya fallado: es lo que anuncia la hoja de confirmación.
+  const renuevaTrasPagar =
     cobroHabilitado && Boolean(rest?.cobro_automatico) && fuentePago?.estado === 'AVAILABLE'
 
   // El toggle mensual/anual arranca en el periodo CONTRATADO una vez que llega
@@ -190,7 +205,7 @@ export default function SuscripcionPage() {
     router.replace('/suscripcion', { scroll: false })
     setConfirmacion({ estado: 'confirmando' })
 
-    const confirmar = async (): Promise<{ estado?: string; plan?: string; plan_expira?: string | null; planAnterior?: string | null }> => {
+    const confirmar = async (): Promise<{ estado?: string; plan?: string; plan_expira?: string | null; planAnterior?: string | null; sinAplicar?: boolean }> => {
       try {
         const res = await fetch('/api/wompi/confirmar-pago', {
           method: 'POST',
@@ -236,7 +251,7 @@ export default function SuscripcionPage() {
         } else if (r.estado === 'rechazado') {
           setConfirmacion({ estado: 'rechazado' })
         } else {
-          setConfirmacion({ estado: 'error' })
+          setConfirmacion({ estado: 'error', texto: textoErrorConfirmacion(r) })
         }
         return
       }
@@ -434,6 +449,17 @@ export default function SuscripcionPage() {
     }
   }
 
+  // Sin la fila esta página diría "Plan Gratis" a quien ya paga (CIERRE 6b).
+  if (usuario && errorRestaurante) {
+    return (
+      <ErrorCarga
+        titulo="No pudimos cargar tu suscripción"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => mutateRestaurante()}
+      />
+    )
+  }
+
   if (cargando) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-primary)' }}>
@@ -462,12 +488,22 @@ export default function SuscripcionPage() {
     ? hayCambioProgramado
       ? `Activo hasta el ${renovacion}`
       : expiraVigente
-        ? renuevaAutomatico
+        ? renovacionEstado === 'activa'
           ? `Se renueva el ${renovacion}`
-          : `Tu plan vence el ${renovacion}`
+          : renovacionEstado === 'cargando' || renovacionEstado === 'sin_confirmar'
+            ? `Activo hasta el ${renovacion}`
+            : `Tu plan vence el ${renovacion}`
         : `Tu plan venció el ${renovacion}`
     : ''
+  const avisoRenovacion: Record<EstadoRenovacion, string> = {
+    cargando: 'Comprobando tu renovación automática...',
+    sin_confirmar: 'No pudimos comprobar tu renovación automática. Reintenta en Método de pago antes de pagar.',
+    fallida: 'El cobro automático falló: para continuar, vuelve a pagarlo.',
+    activa: 'Se renueva automáticamente con tu método guardado. Puedes apagarlo abajo.',
+    apagada: 'No se renueva automáticamente: para continuar, vuelve a pagarlo.',
+  }
   const mostrarAvisoPago = planActual !== 'gratis' && renovacion !== '' && !hayCambioProgramado
+  const mostrarCobroFallido = mostrarAvisoPago && renovacionEstado === 'fallida' && expiraVigente !== ''
   const fechaProgramadaLarga = fechaProgramada ? fechaLargaColombia(fechaProgramada) : ''
   const nombrePlanActual = planes.find(p => p.id === planActual)?.nombre ?? planActual
   const nombrePlanProgramado =
@@ -530,7 +566,7 @@ export default function SuscripcionPage() {
                   <div>Tu pago está en proceso. Te avisaremos por correo cuando se confirme.</div>
                 )}
                 {confirmacion.estado === 'error' && (
-                  <div>No pudimos confirmar tu pago todavía. Si ya pagaste, tu plan se actualizará en unos minutos.</div>
+                  <div>{confirmacion.texto}</div>
                 )}
                 {confirmacion.estado === 'rechazado' && (
                   <>
@@ -630,6 +666,30 @@ export default function SuscripcionPage() {
           </div>
         )}
 
+        {/* Cobro automático fallido (C-4, CIERRE 6b). No dice "no se te cobró
+            nada": un cobro reversado después puede hacerlo falso. */}
+        {mostrarCobroFallido && (
+          <div style={{ padding: '0 20px', marginBottom: '12px' }}>
+            <div role="alert" style={{
+              background: 'var(--color-danger-light)', border: '1px solid var(--color-danger)',
+              borderRadius: 'var(--radius-md)', padding: '12px 14px',
+            }}>
+              <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-danger)' }}>
+                No pudimos cobrar la renovación automática
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--text-primary)', marginTop: '2px', lineHeight: 1.5 }}>
+                Tu plan {nombrePlanActual} sigue activo hasta el {renovacion}. No volveremos a intentar este
+                cobro: para continuar, renueva tu plan.
+              </div>
+              <Boton variante="primario" tamano="sm" style={{ marginTop: '10px' }}
+                onClick={() => cambiarPlan(planActual, periodoActual)}
+                disabled={cambiando}>
+                Renovar ahora
+              </Boton>
+            </div>
+          </div>
+        )}
+
         {/* Plan actual */}
         <div style={{ padding: '0 20px', marginBottom: '16px' }}>
           <div style={{
@@ -649,9 +709,7 @@ export default function SuscripcionPage() {
               </div>
               {mostrarAvisoPago && (
                 <div style={{ fontSize: '11px', color: 'var(--color-accent-dark)', opacity: 0.7, marginTop: '4px', maxWidth: '230px', lineHeight: 1.4 }}>
-                  {renuevaAutomatico
-                    ? 'Se renueva automáticamente con tu método guardado. Puedes apagarlo abajo.'
-                    : 'No se renueva automáticamente: para continuar, vuelve a pagarlo.'}
+                  {avisoRenovacion[renovacionEstado]}
                 </div>
               )}
             </div>
@@ -831,6 +889,7 @@ export default function SuscripcionPage() {
             // cancelación viva. Un solo cálculo, en un solo sitio.
             cancelacionPendiente={hayCambioProgramado}
             cobroHabilitado={cobroHabilitado}
+            cobroFallido={renovacionEstado === 'fallida'}
             onCambioCobro={mutateRestaurante}
           />
         )}
@@ -930,7 +989,7 @@ export default function SuscripcionPage() {
               </div>
             )}
             {hayCambioProgramado && <div style={estiloLineaHoja}>Se cancela la baja programada.</div>}
-            {renuevaAutomatico && hoja.proximoCobro && (
+            {renuevaTrasPagar && hoja.proximoCobro && (
               <div style={estiloLineaHoja}>
                 Tu renovación automática sigue activa: el próximo cobro será de ${formatoPrecio(hoja.precio)} el{' '}
                 {fechaLargaColombia(hoja.proximoCobro)}.
@@ -962,7 +1021,7 @@ export default function SuscripcionPage() {
                 nombreConPeriodo(hojaPlan.plan, hojaPlan.periodo)
               )}
             </div>
-            {renuevaAutomatico && (
+            {renovacionEstado === 'activa' && (
               <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '10px', lineHeight: 1.5 }}>
                 Si no quieres que se renueve como {hoja.actualTexto}, desactiva la renovación automática.
               </div>

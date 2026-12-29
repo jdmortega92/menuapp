@@ -7,8 +7,8 @@ import type { FilaRevision } from '@/lib/pagos/conciliacion'
 // Hobby duran ~1 hora, asi que este correo es el registro que sobrevive.
 //
 // Solo ids y motivo: restaurante_id, motivo (nuestro vocabulario), referencia
-// (la emitimos nosotros) y tx id de Wompi. Ni correos, ni telefonos, ni montos
-// del medio de pago, ni nada que salga de un cuerpo de Wompi.
+// (la emitimos nosotros) y tx id de Wompi. Ni correos ni telefonos. El monto
+// solo va cuando el pago se aprobo y no se pudo aplicar (CIERRE 6b).
 
 // contexto (CIERRE 6a): 'pago' cuando la REVISION la dispara la guarda del
 // camino compartido al llegar el APPROVED (webhook), no una corrida del cron.
@@ -17,7 +17,8 @@ export function alertaRevision(filas: FilaRevision[], contexto: 'cron' | 'pago' 
   const uno = n === 1
   const subject = uno ? '[MenuApp] Un cobro automático en revisión' : `[MenuApp] ${n} cobros automáticos en revisión`
   const linea = (f: FilaRevision) =>
-    `restaurante=${f.restauranteId} motivo=${f.motivo} referencia=${f.referencia ?? '-'} tx=${f.txId ?? '-'}`
+    `restaurante=${f.restauranteId} motivo=${f.motivo} referencia=${f.referencia ?? '-'} tx=${f.txId ?? '-'}` +
+    (f.monto ? ` monto=${f.monto}` : '')
 
   const donde = contexto === 'pago' ? 'al llegar su pago aprobado' : 'en esta corrida del cron'
   const encabezado = uno

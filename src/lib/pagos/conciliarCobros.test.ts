@@ -179,7 +179,7 @@ describe('conciliarCobros', () => {
     expect(updates[0].valores).toMatchObject({ ultimo_cobro_estado: 'REVISION', ultimo_cobro_error: 'estado cambio' })
     // facturas solo se LEE (factura primero); nunca se escribe.
     expect(ops.filter((o) => o.tabla === 'facturas').every((o) => o.tipo === 'select')).toBe(true)
-    expect(alertas).toEqual([{ restauranteId: REST, motivo: 'estado cambio', referencia: REF, txId: '4-4-4' }])
+    expect(alertas).toEqual([{ restauranteId: REST, motivo: 'estado cambio', referencia: REF, txId: '4-4-4', monto: '$15.000 COP' }])
     expect(notificarCobroFallido).not.toHaveBeenCalled()
     for (const [, init] of fetchMock.mock.calls as [string, RequestInit][]) expect(init.method).toBe('GET')
   })

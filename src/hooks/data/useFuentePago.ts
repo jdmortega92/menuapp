@@ -11,9 +11,11 @@ import type { FuentePago } from '@/types'
 //
 // RLS solo deja leer las propias; TODAS las escrituras van por service role
 // (rutas /api/wompi/fuentes/*) porque la tabla no tiene policy de escritura.
-async function fetchFuentePago(restauranteId: string): Promise<FuentePago | null> {
+//
+// Lanza si la lectura falla; null = se leyó y no hay método guardado.
+export async function fetchFuentePago(restauranteId: string): Promise<FuentePago | null> {
   const supabase = createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('fuentes_pago')
     .select('*')
     .eq('restaurante_id', restauranteId)
@@ -21,6 +23,7 @@ async function fetchFuentePago(restauranteId: string): Promise<FuentePago | null
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
+  if (error) throw error
   return (data as FuentePago | null) ?? null
 }
 

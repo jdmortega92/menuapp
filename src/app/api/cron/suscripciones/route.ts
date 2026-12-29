@@ -14,9 +14,11 @@ import {
 import { notificarPlanVencido, notificarCambioAplicado } from '@/lib/email/notificaciones'
 import { enviarAlertaRevision } from '@/lib/email/alertaAdmin'
 import { centavosDe, type Periodo } from '@/lib/planes'
-import { construirConsentimiento, construirReferenciaAutomatica, firmaIntegridad } from '@/lib/wompi'
+import { construirReferenciaAutomatica, firmaIntegridad } from '@/lib/wompi'
 import { cobrarConFuente, credencialesListas } from '@/lib/wompiApi'
-import { entornoWompiActual } from '@/lib/wompiEntorno'
+import { entornoParaCobrarActual } from '@/lib/wompiEntorno'
+import { registrarConsentimiento } from '@/lib/consentimientos'
+import { alcanzaParaCobrar } from '@/lib/pagos/presupuestoCron'
 import { cobroAutomaticoHabilitado } from '@/lib/frenoCobro'
 import { clasificarPost, MOTIVO_SIN_TX_ID } from '@/lib/pagos/cobroEstado'
 import { fallarCobroAutomatico } from '@/lib/pagos/cobroFallido'
@@ -66,6 +68,10 @@ import type { Plan } from '@/types'
 // 201 con status "PENDING"). Quien otorga el plan es el webhook ya probado en
 // produccion, que es el unico que ve el estado final de la transaccion.
 
+// Segundos. Tiene que ser un literal (Next lo lee al compilar) e igual a
+// DURACION_CRON_MS de lib/pagos/presupuestoCron: un test lo vigila.
+export const maxDuration = 300
+
 // Se responde 200 con resumen aun con fallos parciales (Vercel no reintenta: un
 // 500 solo pierde el trabajo que si salio). 500 se reserva para "no se pudo ni
 // arrancar" (sin secreto, o el reloj COT no produjo una fecha usable).
@@ -77,12 +83,15 @@ interface Resumen {
   cobrosFallidos: number
   /** Cobros del barrido C con resultado desconocido o sin tx id (CIERRE 5b). */
   cobrosRevision: number
+  /** Cobros que no se empezaron porque no cabian en la corrida (CIERRE 6b). */
+  cobrosAplazados: number
   fallidos: number
   correosFallidos: number
   conciliacion: ResumenConciliacion | null
 }
 
 export async function GET(request: Request) {
+  const inicioCorrida = Date.now()
   // ── Guardia del secreto ──
   // .trim(): un valor pegado en Vercel con espacio/newline pasaria el chequeo de
   // "existe" y romperia la comparacion (misma clase de bug que ya nos mordio en
@@ -122,6 +131,7 @@ export async function GET(request: Request) {
     cobrosIniciados: 0,
     cobrosFallidos: 0,
     cobrosRevision: 0,
+    cobrosAplazados: 0,
     fallidos: 0,
     correosFallidos: 0,
     conciliacion: null,
@@ -141,6 +151,27 @@ export async function GET(request: Request) {
       return undefined
     }
     return data?.user?.email ?? undefined
+  }
+
+  // Evidencia REVOCADO al apagar el cobro automatico (barridos A y B). Se enlaza
+  // la fuente viva si existe. Nunca lanza ni revierte el desarme.
+  async function registrarRevocado(restauranteId: string, motivo: string) {
+    try {
+      const { data: fuenteViva } = await admin
+        .from('fuentes_pago')
+        .select('id')
+        .eq('restaurante_id', restauranteId)
+        .eq('estado', 'AVAILABLE')
+        .eq('predeterminada', true)
+        .maybeSingle()
+      await registrarConsentimiento(
+        admin,
+        { restauranteId, fuentePagoId: fuenteViva?.id ?? null, evento: 'REVOCADO', motivo },
+        'cron/suscripciones'
+      )
+    } catch {
+      console.error(`[cron/suscripciones] consentimiento REVOCADO lanzo restaurante=${restauranteId}`)
+    }
   }
 
   // ── Conciliacion (CIERRE 5b) ── ANTES DE TODO, CON O SIN FRENO ──
@@ -266,24 +297,7 @@ export async function GET(request: Request) {
         // cobro armado porque no pudimos escribir un log es peor que perder
         // evidencia; misma decision que en /api/wompi/cobro-automatico.
         if (desarmaCobro) {
-          const { data: fuenteViva } = await admin
-            .from('fuentes_pago')
-            .select('id')
-            .eq('restaurante_id', fila.id)
-            .eq('estado', 'AVAILABLE')
-            .eq('predeterminada', true)
-            .maybeSingle()
-          const { error: errConsent } = await admin.from('consentimientos_pago').insert(
-            construirConsentimiento({
-              restauranteId: fila.id as string,
-              fuentePagoId: fuenteViva?.id ?? null,
-              evento: 'REVOCADO',
-              motivo: 'suscripcion_cancelada',
-            })
-          )
-          if (errConsent) {
-            console.error(`[cron/suscripciones] consentimiento REVOCADO fallo restaurante=${fila.id}:`, errConsent.message)
-          }
+          await registrarRevocado(fila.id as string, 'suscripcion_cancelada')
           console.info(`[cron/suscripciones] cobro automatico apagado al aplicar cancelacion restaurante=${fila.id}`)
         }
 
@@ -320,7 +334,7 @@ export async function GET(request: Request) {
   try {
     const { data: vencidos, error: errVencidos } = await admin
       .from('restaurantes')
-      .select('id, plan, plan_expira, usuario_id')
+      .select('id, plan, plan_expira, usuario_id, cobro_automatico')
       .neq('plan', 'gratis')
       .not('plan_expira', 'is', null)
       .lt('plan_expira', hoy)
@@ -341,9 +355,13 @@ export async function GET(request: Request) {
         // ESCRITURA CONDICIONAL (D-CRIT-3): el mismo predicado que eligio la fila.
         // Si una renovacion APPROVED movio plan_expira mientras el barrido mandaba
         // correos, la fila ya no esta vencida y no se baja a gratis.
+        //
+        // DESARME AL VENCER (C-7, CIERRE 6b): sin esto la bandera quedaba armada
+        // en gratis y, al volver a un plan pago, cobraba sin una nueva
+        // autorizacion. Se apaga siempre, aunque la lectura la viera apagada.
         const { data: expiradas, error } = await admin
           .from('restaurantes')
-          .update({ plan: 'gratis' })
+          .update({ plan: 'gratis', cobro_automatico: false, cobro_automatico_desde: null })
           .eq('id', fila.id)
           .neq('plan', 'gratis')
           .lt('plan_expira', hoy)
@@ -358,6 +376,10 @@ export async function GET(request: Request) {
           continue
         }
         resumen.expirados++
+        if (fila.cobro_automatico === true) {
+          await registrarRevocado(fila.id as string, 'plan_vencido')
+          console.info(`[cron/suscripciones] cobro automatico apagado al vencer el plan restaurante=${fila.id}`)
+        }
 
         const to = await emailDelDueno(fila.usuario_id as string | null)
         if (to) {
@@ -411,9 +433,10 @@ export async function GET(request: Request) {
       // enviada"): mejor no tocar a nadie que quemarle el latch a cada fila.
       console.error('[cron/suscripciones] falta WOMPI_INTEGRITY_SECRET; no se intenta ningun cobro')
       resumen.fallidos++
-    } else if (!entornoWompiActual().ok) {
+    } else if (!entornoParaCobrarActual().ok) {
       // Sin entorno coherente pedir() no manda el POST y devuelve 500, que el
       // barrido leeria como "resultado desconocido" en cada fila. Se corta aqui.
+      // Tambien si un secreto es de otro entorno (N5, CIERRE 6b).
       console.error('[cron/suscripciones] entorno de Wompi no resuelto; no se intenta ningun cobro')
       resumen.fallidos++
     } else {
@@ -496,7 +519,12 @@ export async function GET(request: Request) {
       }
     }
 
-    for (const fila of candidatos) {
+    // Primero quien vence antes: si no alcanza el tiempo, los que quedan son los
+    // que tienen mas corridas por delante.
+    const enOrden = [...candidatos].sort((x, y) =>
+      fechaCalendario(x.plan_expira as string).localeCompare(fechaCalendario(y.plan_expira as string))
+    )
+    for (const fila of enOrden) {
       // Una fila rota JAMAS tumba el barrido: el resto de la gente tiene que
       // poder renovarse aunque esta fila explote. Si explota despues del
       // reclamo, la fila queda INICIADO y la conciliacion la ve en una hora.
@@ -515,6 +543,14 @@ export async function GET(request: Request) {
       const restauranteId = fila.id as string
 
       if (!debeCobrarse({ ...fila, fuente }, hoy)) return
+
+      // TIEMPO (CIERRE 6b), ANTES del reclamo: un cobro que no cabe entero no se
+      // empieza. Sin reclamo, la corrida de manana lo toma normal.
+      if (!alcanzaParaCobrar(Date.now() - inicioCorrida)) {
+        resumen.cobrosAplazados++
+        console.error(`[cron/suscripciones] sin tiempo para cobrar, queda para la proxima corrida restaurante=${restauranteId}`)
+        return
+      }
 
       // A partir de aqui los tipos ya estan garantizados por la regla.
       const plan = fila.plan as Plan
@@ -697,6 +733,7 @@ export async function GET(request: Request) {
     `[cron/suscripciones] fecha=${resumen.fecha} aplicados=${resumen.aplicados} ` +
       `expirados=${resumen.expirados} cobrosIniciados=${resumen.cobrosIniciados} ` +
       `cobrosFallidos=${resumen.cobrosFallidos} cobrosRevision=${resumen.cobrosRevision} ` +
+      `cobrosAplazados=${resumen.cobrosAplazados} ` +
       `fallidos=${resumen.fallidos} correosFallidos=${resumen.correosFallidos} alertas=${alertas.length}`
   )
 

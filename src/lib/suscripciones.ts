@@ -145,6 +145,18 @@ export interface FilaCobro {
   fuente?: FuenteCobrable | null
 }
 
+/** true si el ultimo cobro automatico fue por el periodo VIGENTE. El latch guarda
+ *  el plan_expira que se intento cobrar; se comparan fechas CALENDARIO porque
+ *  Postgres puede devolver un timestamptz. UNICA comparacion del latch: la usan
+ *  el cron (debeCobrarse), el checkout (cobroEnVuelo) y /suscripcion. */
+export function cobroIntentadoParaPeriodo(
+  ultimoCobroPeriodo: string | null | undefined,
+  planExpira: string | null | undefined
+): boolean {
+  const vigente = fechaCalendario(planExpira)
+  return vigente !== '' && fechaCalendario(ultimoCobroPeriodo) === vigente
+}
+
 const PLANES_COBRABLES = new Set(['basico', 'pro'])
 const PERIODOS_COBRABLES = new Set(['mensual', 'anual'])
 
@@ -192,9 +204,7 @@ export function debeCobrarse(fila: FilaCobro, hoy: string): boolean {
   const desde = restarDias(expira, DIAS_ANTES_DE_COBRAR)
   if (!desde || hoy < desde) return false
 
-  // El latch guarda el plan_expira del intento anterior: se compara contra la
-  // fecha CALENDARIO por si Postgres devolvio un timestamptz.
-  if (fechaCalendario(fuente.ultimo_cobro_periodo) === expira) return false
+  if (cobroIntentadoParaPeriodo(fuente.ultimo_cobro_periodo, fila.plan_expira)) return false
 
   return true
 }

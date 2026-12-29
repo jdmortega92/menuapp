@@ -11,6 +11,7 @@ import {
   textoEsperaVencimiento,
 } from '@/lib/cambioPlan'
 import { cobroEnVuelo, MENSAJE_COBRO_EN_VUELO } from '@/lib/pagos/cobroEstado'
+import { entornoParaCobrarActual } from '@/lib/wompiEntorno'
 import type { Plan } from '@/types'
 
 // PIECE 1 (F4.a-2): crea el checkout de Wompi para un plan pago. La identidad
@@ -115,6 +116,12 @@ export async function POST(request: Request) {
   }
   if (!publicKey) {
     console.error('[wompi/checkout] falta NEXT_PUBLIC_WOMPI_PUBLIC_KEY')
+    return NextResponse.json({ error: 'Pasarela no configurada' }, { status: 500 })
+  }
+  // N5 (CIERRE 6b): con credenciales de entornos distintos el cliente podria
+  // pagar en uno y nosotros verificar en el otro. No se firma nada. El motivo ya
+  // quedo en el log, con nombres de variables y sin valores.
+  if (!entornoParaCobrarActual().ok) {
     return NextResponse.json({ error: 'Pasarela no configurada' }, { status: 500 })
   }
 

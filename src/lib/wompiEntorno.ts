@@ -73,6 +73,68 @@ export function resolverEntornoWompi(p: {
   return { ok: true, entorno, apiBase }
 }
 
+/** El entorno que declara un evento de Wompi, o null si no se reconoce (N6). La
+ *  documentacion publica no fija el valor de produccion: valen 'prod' y
+ *  'production'. */
+export function entornoDeEvento(valor: unknown): EntornoWompi | null {
+  if (valor === 'test') return 'test'
+  if (valor === 'prod' || valor === 'production') return 'prod'
+  return null
+}
+
+// ── Antes de INICIAR un cobro (CIERRE 6b, N5) ────────────────────────────
+// El checkout y el cobro automatico exigen ademas que los dos secretos no sean
+// de otro entorno: con el de integridad equivocado Wompi rechaza la firma, y con
+// el de eventos equivocado el cliente paga y el webhook responde 401. Los
+// caminos que solo leen o reciben (webhook, retorno, conciliacion) NO usan esta
+// regla: negarse ahi dejaria sin aplicar pagos que ya entraron.
+
+const SECRETOS = [
+  { campo: 'integridad', variable: 'WOMPI_INTEGRITY_SECRET', sufijo: 'integrity' },
+  { campo: 'eventos', variable: 'WOMPI_EVENTS_SECRET', sufijo: 'events' },
+] as const
+
+/** Regla PURA. `avisos`: secretos cuyo prefijo no se reconoce (o que faltan);
+ *  no bloquean. Nombra variables, nunca valores. */
+export function resolverEntornoParaCobrar(p: {
+  privada?: string | null
+  publica?: string | null
+  apiUrl?: string | null
+  integridad?: string | null
+  eventos?: string | null
+}): { resolucion: ResolucionEntorno; avisos: string[] } {
+  const resolucion = resolverEntornoWompi(p)
+  const avisos: string[] = []
+  if (!resolucion.ok) return { resolucion, avisos }
+
+  const { entorno } = resolucion
+  const otro: EntornoWompi = entorno === 'test' ? 'prod' : 'test'
+  for (const s of SECRETOS) {
+    const valor = (p[s.campo] ?? '').trim()
+    if (valor.startsWith(`${otro}_${s.sufijo}_`)) {
+      return { resolucion: { ok: false, error: `${s.variable} es de ${otro} pero las llaves son de ${entorno}` }, avisos }
+    }
+    if (!valor.startsWith(`${entorno}_${s.sufijo}_`)) {
+      avisos.push(`${s.variable} falta o no tiene un prefijo conocido`)
+    }
+  }
+  return { resolucion, avisos }
+}
+
+/** Lee process.env y resuelve. SOLO servidor. */
+export function entornoParaCobrarActual(): ResolucionEntorno {
+  const { resolucion, avisos } = resolverEntornoParaCobrar({
+    privada: process.env.WOMPI_PRIVATE_KEY,
+    publica: process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY,
+    apiUrl: process.env.WOMPI_API_URL,
+    integridad: process.env.WOMPI_INTEGRITY_SECRET,
+    eventos: process.env.WOMPI_EVENTS_SECRET,
+  })
+  for (const a of avisos) console.warn(`[wompi] ${a}`)
+  if (!resolucion.ok) console.error(`[wompi] no se inicia ningun cobro: ${resolucion.error}`)
+  return resolucion
+}
+
 // Una sola linea de log por proceso con el entorno resuelto (nunca llaves).
 let entornoLogueado = false
 

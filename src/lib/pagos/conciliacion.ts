@@ -46,6 +46,8 @@ export interface FilaRevision {
   motivo: string
   referencia: string | null
   txId: string | null
+  /** Solo si Wompi aprobo el pago y no se pudo aplicar (CIERRE 6b). */
+  monto?: string
 }
 
 /** Lo que la conciliacion necesita de la fila de fuentes_pago. */
@@ -221,9 +223,9 @@ export const MOTIVO_CAMBIO_AGENDADO = 'cambio agendado'
 /** Guarda de TODO APPROVED con referencia automatica, por cualquier camino
  *  (CIERRE 6a). Lo de decidirAntesDeAplicar (C-15: un cobro viejo no pisa un
  *  upgrade manual) mas un cambio agendado pendiente: un cobro que el usuario
- *  no pidio no puede borrar su cancelacion (C-5; aplicar_pago_aprobado limpia
- *  plan_programado sin mirarlo). La ventana entre esta lectura y el RPC queda
- *  abierta hasta que el RPC exija plan_programado (cierre 6b). */
+ *  no pidio no puede borrar su cancelacion (C-5). Si la cancelacion entra entre
+ *  esta lectura y el RPC, el RPC responde MA409 (CIERRE 6b, migracion
+ *  20261229000000) y el reintento cae en esta guarda. */
 export function decidirCobroAutomatico(
   reference: string | undefined,
   restauranteId: string,

@@ -8,6 +8,7 @@ import {
   estadoRetornoDeStatus,
   referenciaEsDelRestaurante,
 } from '@/lib/pagos/transaccion'
+import { esPagoSinAplicar } from '@/lib/retornoPago'
 
 // CIERRE 5a: confirmacion del pago al VOLVER del checkout de Wompi. Wompi
 // redirige a /suscripcion?...&id=<transaccion>&env=...; la pagina llama aqui
@@ -80,7 +81,9 @@ export async function POST(request: Request) {
     if (estado === 'error') {
       console.error(`[${ETQ}] no se pudo aplicar resultado=${resultado.tipo} restaurante=${rest.id}`)
     }
-    return NextResponse.json({ estado })
+    // sinAplicar: la plata entro y nada la va a aplicar sola; la pagina no puede
+    // decir "se actualizara en unos minutos" (lib/retornoPago).
+    return NextResponse.json({ estado, ...(esPagoSinAplicar(resultado.tipo) ? { sinAplicar: true } : {}) })
   }
 
   // Lo que la pagina necesita mostrar, leido DESPUES de aplicar (si fue

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { AlertCircle, Clock, Smartphone, Trash2 } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import PhoneInput from '@/components/ui/PhoneInput'
 import ConfirmarEliminar from '@/components/menu-admin/ConfirmarEliminar'
 import { useFuentePago } from '@/hooks/data/useFuentePago'
@@ -44,6 +45,9 @@ interface Props {
    *  cobra a nadie: se oculta el interruptor y todo texto que prometa una
    *  renovacion automatica. Guardar y quitar el metodo siguen funcionando. */
   cobroHabilitado: boolean
+  /** El cobro automatico del periodo vigente fallo y no se reintenta (C-4,
+   *  CIERRE 6b). Lo calcula la pagina con lib/renovacion. */
+  cobroFallido: boolean
   /** Revalida la fila del restaurante tras encender/apagar. Puede devolver una
    *  promesa (lo hace: es el mutate de SWR) y aqui SE ESPERA — ver
    *  cambiarCobroAutomatico. */
@@ -58,9 +62,10 @@ export default function MetodoPago({
   cobroAutomatico,
   cancelacionPendiente,
   cobroHabilitado,
+  cobroFallido,
   onCambioCobro,
 }: Props) {
-  const { data: fuente, isLoading, mutate } = useFuentePago(restauranteId)
+  const { data: fuente, error: errorFuente, mutate } = useFuentePago(restauranteId)
   const [telefono, setTelefono] = useState('')
   const [aceptaReglamento, setAceptaReglamento] = useState(false)
   const [aceptaDatos, setAceptaDatos] = useState(false)
@@ -107,7 +112,9 @@ export default function MetodoPago({
   // futuro tiene que apagarse aunque la bandera siga en true. Es el mismo
   // criterio de /suscripcion, que exige opt-in Y fuente antes de prometer nada.
   // Y con el freno puesto (CIERRE 4) tampoco: el cron no cobra a nadie.
-  const renuevaDeVerdad = cobroHabilitado && cobroAutomatico && !cancelacionPendiente
+  const optInVivo = cobroHabilitado && cobroAutomatico && !cancelacionPendiente
+  // Ni con el cobro de ESTE periodo ya fallido: no se reintenta.
+  const renuevaDeVerdad = optInVivo && !cobroFallido
   // Sin consentimiento no se habilita nada: son dos casillas SEPARADAS y
   // ninguna viene marcada. Un "acepto todo" no cumple el requisito.
   const listoParaEnviar =
@@ -224,7 +231,26 @@ export default function MetodoPago({
     </div>
   )
 
-  if (isLoading) {
+  // S-01 (CIERRE 6b): una lectura fallida no es "no tienes método". Mostrar aquí el
+  // formulario invitaría a guardar otra vez un Nequi que ya existe. Con datos en
+  // caché, un refresco fallido no cambia nada.
+  if (errorFuente && fuente === undefined) {
+    return (
+      <div style={{ padding: '0 20px', marginBottom: '10px', marginTop: '6px' }}>
+        {titulo}
+        <div className="card">
+          <ErrorCarga
+            forma="bloque"
+            titulo="No pudimos cargar tu método de pago"
+            detalle="Revisa tu conexión e intenta de nuevo."
+            onReintentar={() => mutate()}
+          />
+        </div>
+      </div>
+    )
+  }
+
+  if (fuente === undefined) {
     return (
       <div style={{ padding: '0 20px', marginBottom: '10px', marginTop: '6px' }}>
         {titulo}
@@ -256,10 +282,17 @@ export default function MetodoPago({
                       casilla como esté: el cron no cobra una fila con
                       plan_programado. Prometerla aquí sería anunciar un cargo
                       que no va a existir. */}
-                  {renuevaDeVerdad
-                    ? 'Con este método renovamos tu plan automáticamente.'
-                    : 'Método guardado. No cobramos nada automáticamente.'}
+                  {cobroFallido
+                    ? 'Método guardado. El último cobro automático no se completó.'
+                    : renuevaDeVerdad
+                      ? 'Con este método renovamos tu plan automáticamente.'
+                      : 'Método guardado. No cobramos nada automáticamente.'}
                 </div>
+                {cobroFallido && optInVivo && (
+                  <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.45 }}>
+                    Si pagas antes de que venza tu plan, la renovación automática sigue activa para el siguiente periodo.
+                  </div>
+                )}
               </div>
             </div>
 
@@ -278,7 +311,8 @@ export default function MetodoPago({
               color: 'var(--text-secondary)', lineHeight: 1.6,
             }}>
               <div>Monto: <strong style={{ color: 'var(--text-primary)' }}>${formatoPrecio(precio)}</strong> {cadencia}</div>
-              <div>
+              {/* Con el cobro de este periodo fallido no hay fecha que anunciar. */}
+              {!cobroFallido && <div>
                 {renuevaDeVerdad ? 'Próximo cobro: ' : 'Se cobraría el: '}
                 <strong style={{ color: 'var(--text-primary)' }}>
                   {fechaCobro || 'unos días antes de que venza tu plan'}
@@ -287,7 +321,7 @@ export default function MetodoPago({
                     vencimiento y el usuario tiene derecho a saber cual es cual,
                     para no ver un cargo "adelantado" y creer que le fallamos. */}
                 {fechaVence && ` (tu plan vence el ${fechaVence})`}
-              </div>
+              </div>}
               <div>Se renueva {cadencia} hasta que tú lo apagues.</div>
               <div>Puedes apagarlo aquí mismo cuando quieras, sin perder el tiempo que ya pagaste.</div>
               <div>Método que se usa: <strong style={{ color: 'var(--text-primary)' }}>Nequi {fuente.telefono_enmascarado}</strong>.</div>

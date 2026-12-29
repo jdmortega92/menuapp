@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { Star, Check, MessageCircle, Copy, ExternalLink, Mail } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { createClient } from '@/lib/supabase-browser'
@@ -24,7 +25,7 @@ import { useReferidos } from '@/hooks/data/useReferidos'
 // DESPUES de implementar la mecanica que describe BL.46 en ROADMAP-FIXES.md.
 export default function ReferidosPage() {
   const router = useRouter()
-  const { usuario, restaurante: rest, cargando: cargandoAuth, mutateRestaurante } = useAuth()
+  const { usuario, restaurante: rest, cargando: cargandoAuth, errorRestaurante, mutateRestaurante } = useAuth()
   const [copiado, setCopiado] = useState(false)
 
   // ── SWR data hook (H.1.c.2.c) ──
@@ -87,6 +88,16 @@ export default function ReferidosPage() {
     } else {
       copiarEnlace()
     }
+  }
+
+  if (usuario && errorRestaurante) {
+    return (
+      <ErrorCarga
+        titulo="No pudimos cargar tu restaurante"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => mutateRestaurante()}
+      />
+    )
   }
 
   if (cargandoAuth || cargando) {

@@ -28,6 +28,8 @@ import { entornoWompiActual } from '@/lib/wompiEntorno'
 import { parsearReferencia } from '@/lib/wompi'
 import { aplicarTransaccionAprobada, marcarCobroAutomaticoAprobado } from './aplicarTransaccion'
 import { fallarCobroAutomatico } from './cobroFallido'
+import { LIMITE_CONCILIACION_MS } from './presupuestoCron'
+import { textoMonto } from '@/lib/email/templates/pagoSinAplicar'
 import {
   clasificarFactura,
   corteConciliacion,
@@ -56,6 +58,9 @@ export interface ResumenConciliacion {
   revision: number
   pendientes: number
   errores: number
+  /** Filas que no se alcanzaron a mirar por el limite de tiempo (CIERRE 6b).
+   *  Ausente si se miraron todas. Siguen INICIADO para la corrida siguiente. */
+  sinRevisar?: number
 }
 
 export interface DepsConciliacion {
@@ -64,6 +69,8 @@ export interface DepsConciliacion {
   fallar?: typeof fallarCobroAutomatico
   marcarAprobado?: typeof marcarCobroAutomaticoAprobado
   ahora?: Date
+  /** Milisegundos actuales, para medir el limite de tiempo. */
+  reloj?: () => number
 }
 
 interface FilaFuente extends FilaConciliable {
@@ -82,6 +89,8 @@ export async function conciliarCobros(
   const fallar = deps.fallar ?? fallarCobroAutomatico
   const marcarAprobado = deps.marcarAprobado ?? marcarCobroAutomaticoAprobado
   const ahora = deps.ahora ?? new Date()
+  const reloj = deps.reloj ?? Date.now
+  const inicio = reloj()
   const resumen: ResumenConciliacion = {
     omitida: false, revisadas: 0, aprobadas: 0, fallidas: 0, revision: 0, pendientes: 0, errores: 0,
   }
@@ -108,7 +117,15 @@ export async function conciliarCobros(
     return resumen
   }
 
-  for (const fila of (lectura.data ?? []) as FilaFuente[]) {
+  const filas = (lectura.data ?? []) as FilaFuente[]
+  for (const fila of filas) {
+    // LIMITE DE TIEMPO (CIERRE 6b): con Wompi lento, muchas filas se comerian la
+    // corrida y nadie llegaria a los vencimientos.
+    if (reloj() - inicio >= LIMITE_CONCILIACION_MS) {
+      resumen.sinRevisar = filas.length - resumen.revisadas
+      console.error(`[${ETQ}] limite de tiempo, quedan sin revisar=${resumen.sinRevisar}`)
+      break
+    }
     resumen.revisadas++
     try {
       await conciliarFila(fila)
@@ -134,7 +151,8 @@ export async function conciliarCobros(
       return
     }
 
-    const revision = async (motivo: string) => {
+    // `monto` solo cuando Wompi aprobo y no se pudo aplicar.
+    const revision = async (motivo: string, monto?: string) => {
       const r = await fallar(admin, {
         fuenteId: fila.id,
         restauranteId: fila.restaurante_id,
@@ -150,6 +168,7 @@ export async function conciliarCobros(
           motivo,
           referencia: fila.ultimo_cobro_referencia,
           txId: fila.ultimo_cobro_tx_id,
+          ...(monto ? { monto } : {}),
         })
       } else if (r.marca === 'error') {
         resumen.errores++
@@ -245,14 +264,15 @@ export async function conciliarCobros(
           resumen.errores++
           return
         }
-        if (!rest) return revision('aprobado sin restaurante')
+        const monto = textoMonto(decision.transaccion.amount_in_cents, decision.transaccion.currency)
+        if (!rest) return revision('aprobado sin restaurante', monto)
         const guarda = decidirAntesDeAplicar(decision.transaccion.reference, fila.restaurante_id, rest)
-        if (guarda.accion === 'revision') return revision(guarda.motivo)
+        if (guarda.accion === 'revision') return revision(guarda.motivo, monto)
 
         const cierre = decidirTrasAplicar(await aplicar(decision.transaccion, 'conciliacion'))
         if (cierre.accion === 'aprobada') resumen.aprobadas++
         else if (cierre.accion === 'esperar') resumen.pendientes++
-        else return revision(cierre.motivo)
+        else return revision(cierre.motivo, monto)
         return
       }
     }

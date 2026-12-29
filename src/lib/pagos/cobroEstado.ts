@@ -13,7 +13,7 @@
 //             dueno: va en la alerta al admin de esa corrida.
 
 import { esIdTransaccionValido } from './transaccion'
-import { fechaCalendario } from '@/lib/suscripciones'
+import { cobroIntentadoParaPeriodo } from '@/lib/suscripciones'
 import { CONTACTO_EMAIL } from '@/lib/contacto'
 import type { ResultadoWompi, TransaccionWompi } from '@/lib/wompiApi'
 
@@ -67,11 +67,9 @@ export function cobroEnVuelo(
   fuentes: { ultimo_cobro_estado?: string | null; ultimo_cobro_periodo?: string | null }[],
   planExpira: string | null | undefined
 ): CobroEnVuelo | null {
-  const vigente = fechaCalendario(planExpira)
-  if (!vigente) return null
   let hallado: CobroEnVuelo | null = null
   for (const f of fuentes) {
-    if (fechaCalendario(f.ultimo_cobro_periodo) !== vigente) continue
+    if (!cobroIntentadoParaPeriodo(f.ultimo_cobro_periodo, planExpira)) continue
     if (f.ultimo_cobro_estado === 'REVISION') return 'REVISION'
     if (f.ultimo_cobro_estado === 'INICIADO') hallado = 'INICIADO'
   }
@@ -87,8 +85,9 @@ export function motivoCorto(motivo: string): string {
  *  - sin_tx_id: 201 sin un id usable. Hubo transaccion y no podemos seguirla.
  *  - rechazado: 4xx. Wompi dijo que no; no hay cobro. Incluye el 422 por
  *    referencia repetida (la proteccion anti-doble-cobro).
- *  - desconocido: red caida (status 0), excepcion o >= 500. El cobro PUDO
- *    haber entrado: jamas se le dice al dueno que no se le cobro. */
+ *  - desconocido: red caida o sin respuesta a tiempo (status 0), 408, excepcion
+ *    o >= 500. El cobro PUDO haber entrado: jamas se le dice al dueno que no se
+ *    le cobro. */
 export type ResultadoPost =
   | { tipo: 'iniciado'; txId: string; estadoWompi: string }
   | { tipo: 'sin_tx_id' }
@@ -104,7 +103,7 @@ export function clasificarPost(
 ): ResultadoPost {
   if ('excepcion' in r) return { tipo: 'desconocido', motivo: MOTIVO_DESCONOCIDO }
   if (!r.ok) {
-    if (r.status === 0 || r.status >= 500) return { tipo: 'desconocido', motivo: MOTIVO_DESCONOCIDO }
+    if (r.status === 0 || r.status === 408 || r.status >= 500) return { tipo: 'desconocido', motivo: MOTIVO_DESCONOCIDO }
     return { tipo: 'rechazado', motivo: motivoCorto(`transactions ${r.status} ${r.mensaje}`) }
   }
   const txId = r.datos?.id

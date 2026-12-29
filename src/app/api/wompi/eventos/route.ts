@@ -11,7 +11,7 @@ import {
   type WompiNequiToken,
 } from '@/lib/wompi'
 import { credencialesListas, crearFuenteNequi, obtenerParAceptacion } from '@/lib/wompiApi'
-import { entornoWompiActual } from '@/lib/wompiEntorno'
+import { entornoDeEvento, entornoWompiActual } from '@/lib/wompiEntorno'
 import { aplicarTransaccionAprobada } from '@/lib/pagos/aplicarTransaccion'
 import { fallarCobroAutomatico } from '@/lib/pagos/cobroFallido'
 import { respuestaWebhook } from '@/lib/pagos/transaccion'
@@ -37,7 +37,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Body invalido' }, { status: 400 })
   }
 
-  const secret = process.env.WOMPI_EVENTS_SECRET
+  // .trim() (N8, CIERRE 6b): un salto de linea pegado en Vercel rompe la firma y
+  // todo evento responderia 401.
+  const secret = (process.env.WOMPI_EVENTS_SECRET ?? '').trim()
   if (!secret) {
     console.error('[wompi/eventos] falta WOMPI_EVENTS_SECRET')
     return NextResponse.json({ error: 'No configurado' }, { status: 500 })
@@ -72,8 +74,8 @@ export async function POST(request: Request) {
   //
   // Un desajuste (o environment ausente / no string) tambien responde 500, NO
   // 200. La documentacion publica de eventos de Wompi no muestra el campo
-  // environment, asi que sus valores exactos ('test' / 'prod') no estan
-  // confirmados. Y un evento de verdad de OTRO entorno no puede llegar hasta
+  // environment, asi que sus valores exactos no estan confirmados: para
+  // produccion se aceptan 'prod' y 'production' (N6, CIERRE 6b). Y un evento de verdad de OTRO entorno no puede llegar hasta
   // aqui: cada entorno tiene su propio events secret y la firma de arriba ya lo
   // habria rechazado. En la practica esta rama solo dispara si la que esta mal
   // es NUESTRA expectativa; un 200 descartaria en silencio cada pago real. Un
@@ -84,7 +86,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Entorno no configurado' }, { status: 500 })
   }
   const entornoRecibido = typeof event.environment === 'string' ? event.environment : null
-  if (entornoRecibido !== entorno.entorno) {
+  if (entornoDeEvento(entornoRecibido) !== entorno.entorno) {
     console.error(
       `[wompi/eventos] entorno del evento no coincide event=${event.event ?? 'sin tipo'} ` +
         `environment=${entornoRecibido ?? 'ausente'} esperado=${entorno.entorno}`
@@ -249,11 +251,17 @@ async function manejarTokenNequi(token: WompiNequiToken) {
   }
 
   const admin = createAdminClient()
-  const { data: fuente } = await admin
+  const { data: fuente, error: errFuente } = await admin
     .from('fuentes_pago')
     .select('id, restaurante_id, estado')
     .eq('wompi_token_id', tokenId)
     .maybeSingle()
+  if (errFuente) {
+    // No se pudo leer NO es "no es nuestro" (CIERRE 6b): con 200 el evento se
+    // perderia y la fuente quedaria PENDING. 500 y Wompi reintenta.
+    console.error('[wompi/eventos] lectura de la fuente nequi fallo:', errFuente.message)
+    return NextResponse.json({ error: 'DB' }, { status: 500 })
+  }
 
   // Token que no es nuestro, o fila ya borrada: 200 y a otra cosa.
   if (!fuente) {
@@ -295,17 +303,32 @@ async function manejarTokenNequi(token: WompiNequiToken) {
   // customer_email SIEMPRE desde NUESTROS datos (restaurante -> usuario_id ->
   // auth.users), nunca del payload: misma regla de identidad que la rama de
   // pago aprobado.
-  const { data: rest } = await admin
+  const { data: rest, error: errRest } = await admin
     .from('restaurantes')
     .select('usuario_id')
     .eq('id', fuente.restaurante_id)
     .maybeSingle()
+  if (errRest) {
+    // Transitorio (CIERRE 6b): 500 y Wompi reintenta. ERROR seria definitivo.
+    console.error('[wompi/eventos] lectura del restaurante fallo:', errRest.message)
+    return NextResponse.json({ error: 'DB' }, { status: 500 })
+  }
   const usuarioId = rest?.usuario_id as string | undefined
   let email: string | undefined
   if (usuarioId) {
-    const { data: authData, error: authErr } = await admin.auth.admin.getUserById(usuarioId)
-    if (authErr) console.error('[wompi/eventos] lookup del dueno fallo:', authErr.message)
-    email = authData?.user?.email ?? undefined
+    try {
+      const { data: authData, error: authErr } = await admin.auth.admin.getUserById(usuarioId)
+      // Solo 'user_not_found' es definitivo (CIERRE 6b). Cualquier otro fallo es
+      // transitorio, como errRest: 500 y Wompi reintenta.
+      if (authErr && authErr.code !== 'user_not_found') {
+        console.error('[wompi/eventos] lookup del dueno fallo:', authErr.message)
+        return NextResponse.json({ error: 'DB' }, { status: 500 })
+      }
+      email = authData?.user?.email ?? undefined
+    } catch {
+      console.error('[wompi/eventos] lookup del dueno lanzo')
+      return NextResponse.json({ error: 'DB' }, { status: 500 })
+    }
   }
   // Sin dueno resoluble no hay a nombre de quien crear la fuente, y reintentar
   // no lo va a arreglar: se marca ERROR en vez de dejar a Wompi reintentando.

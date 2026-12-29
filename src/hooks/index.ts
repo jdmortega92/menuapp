@@ -59,11 +59,17 @@ export function useAuth() {
     }
   }, [])
 
-  const { data: restaurante, isLoading: restauranteCargando, mutate: mutateRestaurante } = useRestauranteByUserId(usuario?.id ?? null)
+  const { data: restaurante, error, isLoading: restauranteCargando, mutate: mutateRestaurante } = useRestauranteByUserId(usuario?.id ?? null)
 
-  const cargando = sessionCargando || (!!usuario && restauranteCargando)
+  // La lectura falló y no hay nada en caché (CIERRE 6b). Distinto de "no tiene
+  // restaurante", que es restaurante === null con errorRestaurante === false.
+  const errorRestaurante = !!error && restaurante === undefined
 
-  return { usuario, restaurante: restaurante ?? null, cargando, mutateRestaurante }
+  // SWR reintenta solo tras un fallo y vuelve a poner isLoading: sin el
+  // !errorRestaurante la página alternaría entre el error y "Cargando...".
+  const cargando = sessionCargando || (!!usuario && restauranteCargando && !errorRestaurante)
+
+  return { usuario, restaurante: restaurante ?? null, cargando, errorRestaurante, mutateRestaurante }
 }
 
 // ── usePlan: verificar funciones por plan ──

@@ -30,13 +30,18 @@ export async function GET(request: Request) {
     if (!error) {
       const { data: { user } } = await supabase.auth.getUser()
       if (user) {
-        const { data: rest } = await supabase
+        const { data: rest, error: errRest } = await supabase
           .from('restaurantes')
           .select('id')
           .eq('usuario_id', user.id)
           .maybeSingle()
 
-        if (rest) {
+        // Una lectura fallida no es "no tiene restaurante" (CIERRE 6b): mandaria a
+        // un dueno al registro. /dashboard muestra el error con reintento.
+        if (errRest) {
+          console.error('[auth/callback] lectura del restaurante fallo:', errRest.message)
+        }
+        if (rest || errRest) {
           return NextResponse.redirect(`${origin}/dashboard`)
         } else {
           return NextResponse.redirect(`${origin}/registro?paso=2&google=1`)

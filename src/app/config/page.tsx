@@ -27,7 +27,7 @@ import SelectorColor from '@/components/ui/SelectorColor'
 
 export default function ConfigPage() {
   const router = useRouter()
-  const { usuario, restaurante: rest, cargando: cargandoAuth, mutateRestaurante } = useAuth()
+  const { usuario, restaurante: rest, cargando: cargandoAuth, errorRestaurante, mutateRestaurante } = useAuth()
   const plan = (rest?.plan || 'gratis') as string
   const esBasico = plan === 'basico' || plan === 'pro'
   const esPro = plan === 'pro'
@@ -485,12 +485,13 @@ export default function ConfigPage() {
     setGuardadoApariencia(true)
     setTimeout(() => setGuardadoApariencia(false), 2000)
   }
-  if (!cargandoAuth && usuario && (fallaConfig || fallaCyp)) {
+  // errorRestaurante: sin rest.id las otras lecturas ni arrancan (CIERRE 6b).
+  if (!cargandoAuth && usuario && (errorRestaurante || fallaConfig || fallaCyp)) {
     return (
       <ErrorCarga
         titulo="No pudimos cargar tu configuración"
         detalle="Revisa tu conexión e intenta de nuevo."
-        onReintentar={() => Promise.all([fallaConfig && mutateConfig(), fallaCyp && mutateCyp()])}
+        onReintentar={() => Promise.all([errorRestaurante && mutateRestaurante(), fallaConfig && mutateConfig(), fallaCyp && mutateCyp()])}
       />
     )
   }

@@ -50,7 +50,7 @@ interface Categoria {
 
 export default function MiMenuPage() {
   const router = useRouter()
-  const { usuario, restaurante: rest, cargando: cargandoAuth } = useAuth()
+  const { usuario, restaurante: rest, cargando: cargandoAuth, errorRestaurante, mutateRestaurante } = useAuth()
   const plan = (rest?.plan || 'gratis') as string
   const esPro = plan === 'pro'
   const esBasico = plan === 'basico' || plan === 'pro'
@@ -843,12 +843,13 @@ export default function MiMenuPage() {
       })).filter(cat => cat.platos.length > 0)
     : categorias
   const totalResultados = categoriasFiltradas.reduce((sum, cat) => sum + cat.platos.length, 0)
-  if (!cargandoAuth && usuario && (fallaCyp || fallaConfig)) {
+  // errorRestaurante: sin rest.id las otras lecturas ni arrancan (CIERRE 6b).
+  if (!cargandoAuth && usuario && (errorRestaurante || fallaCyp || fallaConfig)) {
     return (
       <ErrorCarga
         titulo="No pudimos cargar tu menú"
         detalle="Revisa tu conexión e intenta de nuevo."
-        onReintentar={() => Promise.all([fallaCyp && mutateCategoriasYPlatos(), fallaConfig && mutateConfig()])}
+        onReintentar={() => Promise.all([errorRestaurante && mutateRestaurante(), fallaCyp && mutateCategoriasYPlatos(), fallaConfig && mutateConfig()])}
       />
     )
   }

@@ -5,6 +5,7 @@ import { Lock, ChevronDown, Eye, Utensils, MessageCircle, Star, Filter, BarChart
 import type { LucideIcon } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { fechaColombia } from '@/lib/fechas'
@@ -105,7 +106,7 @@ export default function DashboardPage() {
   const [filtroTiempo, setFiltroTiempo] = useState<'hoy' | 'semana' | 'mes'>('semana')
 
   // Datos reales de Supabase
-  const { usuario, restaurante: rest, cargando } = useAuth()
+  const { usuario, restaurante: rest, cargando, errorRestaurante, mutateRestaurante } = useAuth()
   const plan = (rest?.plan || 'gratis') as 'gratis' | 'basico' | 'pro'
   const restaurante = {
     nombre: rest?.nombre || 'Mi restaurante',
@@ -1267,6 +1268,17 @@ export default function DashboardPage() {
       router.push('/login')
     }
   }, [cargando, usuario, router])
+
+  // Sin la fila, el panel mostraría "Mi restaurante", plan Gratis y ceros.
+  if (usuario && errorRestaurante) {
+    return (
+      <ErrorCarga
+        titulo="No pudimos cargar tu restaurante"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => mutateRestaurante()}
+      />
+    )
+  }
 
   // Splash hasta que resuelvan auth + las 3 lecturas SWR (evita el parpadeo a cero
   // inicial). En el toggle de periodo, keepPreviousData mantiene statsCargando=false,

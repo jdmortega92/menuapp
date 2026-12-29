@@ -56,6 +56,13 @@ export type ResultadoWompi<T> =
   | { ok: true; datos: T }
   | { ok: false; status: number; mensaje: string }
 
+// LIMITE DE TIEMPO (CIERRE 6b, N7) de cada peticion, cuerpo de la respuesta
+// incluido. Al vencer se devuelve status 0, igual que una red caida: en un cobro
+// eso es "resultado desconocido", nunca "fallido".
+export const LIMITE_WOMPI_MS = 10_000
+/** El cobro espera mas: cortarlo antes de tiempo manda la fila a REVISION. */
+export const LIMITE_COBRO_MS = 30_000
+
 async function pedir<T>(p: {
   metodo: 'GET' | 'POST'
   /** Ruta para el LOG (sin ids ni llaves), no la URL real. */
@@ -64,6 +71,7 @@ async function pedir<T>(p: {
   path: string
   llave: Llave
   cuerpo?: unknown
+  limiteMs?: number
   etiqueta: string
 }): Promise<ResultadoWompi<T>> {
   // Fail-closed: sin entorno coherente no sale nada hacia Wompi.
@@ -89,25 +97,36 @@ async function pedir<T>(p: {
   if (p.cuerpo !== undefined) headers['Content-Type'] = 'application/json'
   if (p.llave !== 'ninguna') headers.Authorization = `Bearer ${credencial}`
 
+  const corte = new AbortController()
+  const reloj = setTimeout(() => corte.abort(), p.limiteMs ?? LIMITE_WOMPI_MS)
   let res: Response
+  let cuerpo: unknown = null
   try {
     res = await fetch(url, {
       method: p.metodo,
       headers,
       body: p.cuerpo === undefined ? undefined : JSON.stringify(p.cuerpo),
       cache: 'no-store',
+      signal: corte.signal,
     })
+    try {
+      cuerpo = await res.json()
+    } catch (err) {
+      // Un cuerpo que no es JSON se trata como vacio. Un 2xx que se corto a
+      // mitad del cuerpo NO: se pidio algo y no se sabe que contesto. Un 4xx/5xx
+      // ya dijo lo que importa con el status.
+      if (res.ok && (corte.signal.aborted || !(err instanceof SyntaxError))) throw err
+    }
   } catch (err) {
-    // Red caida: status 0 para que el llamador lo trate como transitorio.
-    console.error(`[${p.etiqueta}] ${sello} -> fallo de red:`, err instanceof Error ? err.message : 'desconocido')
+    // Red caida o sin respuesta a tiempo: status 0 para que el llamador lo trate
+    // como transitorio (y un cobro, como desconocido).
+    console.error(
+      `[${p.etiqueta}] ${sello} -> ${corte.signal.aborted ? 'sin respuesta a tiempo' : 'fallo de red'}:`,
+      err instanceof Error ? err.message : 'desconocido'
+    )
     return { ok: false, status: 0, mensaje: 'Sin conexion con la pasarela' }
-  }
-
-  let cuerpo: unknown = null
-  try {
-    cuerpo = await res.json()
-  } catch {
-    cuerpo = null
+  } finally {
+    clearTimeout(reloj)
   }
 
   if (!res.ok) {
@@ -293,6 +312,7 @@ export async function cobrarConFuente(
       recurrent: true,
       signature: p.signature,
     },
+    limiteMs: LIMITE_COBRO_MS,
     etiqueta,
   })
 }

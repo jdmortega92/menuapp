@@ -6,6 +6,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Check, MessageCircle, Camera, ThumbsUp, ExternalLink } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { createClient } from '@/lib/supabase-browser'
@@ -15,7 +16,7 @@ import BottomNav from '@/components/BottomNav'
 
 export default function MiQRPage() {
   const router = useRouter()
-  const { usuario, restaurante: rest, cargando, mutateRestaurante } = useAuth()
+  const { usuario, restaurante: rest, cargando, errorRestaurante, mutateRestaurante } = useAuth()
   const [copiado, setCopiado] = useState(false)
   const [tabFormato, setTabFormato] = useState<'mesa' | 'enlace'>('mesa')
   const [mesas, setMesas] = useState(8)
@@ -146,6 +147,16 @@ export default function MiQRPage() {
     setCopiado(true)
     setTimeout(() => setCopiado(false), 2000)
   }
+  if (usuario && errorRestaurante) {
+    return (
+      <ErrorCarga
+        titulo="No pudimos cargar tu restaurante"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => mutateRestaurante()}
+      />
+    )
+  }
+
   if (cargando) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-primary)' }}>

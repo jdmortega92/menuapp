@@ -22,6 +22,8 @@ import { fechaColombia } from '@/lib/fechas'
 import { calcularVencimientoCompra } from '@/lib/cambioPlan'
 import { notificarPlanActivo, notificarRenovacionCobrada } from '@/lib/email/notificaciones'
 import { enviarAlertaRevision } from '@/lib/email/alertaAdmin'
+import { enviarAlertaPagoSinAplicar } from '@/lib/email/alertaPago'
+import { textoMonto, type MotivoSinAplicar } from '@/lib/email/templates/pagoSinAplicar'
 import { esIdTransaccionValido, motivoMontoInvalido, type ResultadoAplicar } from './transaccion'
 import { FILTRO_ORIGEN_APROBADO } from './cobroEstado'
 import { decidirCobroAutomatico } from './conciliacion'
@@ -48,6 +50,27 @@ export async function aplicarTransaccionAprobada(
   if (!reference || !parsed) return { tipo: 'referencia_invalida' }
   const { restauranteId, plan, periodo } = parsed
 
+  const admin = createAdminClient()
+
+  // Idempotencia, ANTES QUE TODO: la factura con numero == reference es la
+  // huella del pago. Va antes de validar el monto (CIERRE 6b): si el precio
+  // cambio despues de aplicar, una reentrega o el retorno reabierto no pueden
+  // alertar que "su plan no cambio". Una lectura fallida no es "no hay factura".
+  const { data: existente, error: errFactura } = await admin
+    .from('facturas')
+    .select('id, estado')
+    .eq('numero', reference)
+    .maybeSingle()
+  if (errFactura) {
+    console.error(`[${etq}] lectura de factura fallo reference=${reference}:`, errFactura.message)
+    return { tipo: 'error' }
+  }
+  // Ya procesado: no re-escribir ni duplicar factura.
+  if (existente?.estado === 'aprobada') {
+    await marcarCobroAutomaticoAprobado(admin, transaction, restauranteId, etq)
+    return { tipo: 'duplicado' }
+  }
+
   // Defensa en profundidad: monto = precio real Y moneda COP (D-LOW-1).
   const motivo = motivoMontoInvalido(transaction, plan, periodo)
   if (motivo) {
@@ -65,38 +88,29 @@ export async function aplicarTransaccionAprobada(
           `restaurante=${restauranteId} esperado=COP recibido=${transaction.currency}`
       )
     }
-    return { tipo: 'monto_invalido' }
+    return pagoAprobadoSinAplicar(motivo, { tipo: 'monto_invalido' })
   }
   if (transaction.currency === undefined || transaction.currency === null) {
     // No bloquea: Wompi Colombia es solo COP y el monto ya cuadro. Queda el rastro.
     console.warn(`[${etq}] transaccion sin moneda, se asume COP reference=${reference} restaurante=${restauranteId}`)
   }
 
-  const admin = createAdminClient()
-
-  // Idempotencia: la factura con numero == reference es la huella del pago.
-  const { data: existente } = await admin
-    .from('facturas')
-    .select('id, estado')
-    .eq('numero', reference)
-    .maybeSingle()
-  // Ya procesado: no re-escribir ni duplicar factura.
-  if (existente?.estado === 'aprobada') {
-    await marcarCobroAutomaticoAprobado(admin, transaction, restauranteId, etq)
-    return { tipo: 'duplicado' }
-  }
-
   // Estado ANTERIOR de la fila: plan/periodo/vencimiento para decidir si esto
   // es una renovacion, y usuario_id como unica fuente valida del destinatario.
-  const { data: restPrev } = await admin
+  const { data: restPrev, error: errRest } = await admin
     .from('restaurantes')
     .select('plan, periodo_plan, plan_expira, plan_programado, usuario_id')
     .eq('id', restauranteId)
     .maybeSingle()
+  if (errRest) {
+    // N1 (CIERRE 6b): no se pudo leer NO es "no existe". 500 y Wompi reintenta.
+    console.error(`[${etq}] lectura del restaurante fallo reference=${reference}:`, errRest.message)
+    return { tipo: 'error' }
+  }
   if (!restPrev) {
-    // Reintentar no crea el restaurante: queda en el log para revisar.
+    // Reintentar no crea el restaurante: lo resuelve un humano.
     console.error(`[${etq}] restaurante no existe reference=${reference} restaurante=${restauranteId}`)
-    return { tipo: 'restaurante_inexistente' }
+    return pagoAprobadoSinAplicar('restaurante', { tipo: 'restaurante_inexistente' })
   }
 
   // GUARDA DEL COBRO AUTOMATICO (CIERRE 6a, C-15 y C-5). Un cobro automatico
@@ -114,6 +128,13 @@ export async function aplicarTransaccionAprobada(
       const marca = await marcarRevisionCobroAutomatico(admin, transaction, restauranteId, guarda.motivo, etq)
       // Sin marca escrita, 500: Wompi reentrega y se vuelve a intentar.
       if (marca === 'error') return { tipo: 'error' }
+      // Solo si esta entrega gano la marca (las reentregas no re-alertan) o si no
+      // hay fila que marcar (la plata entro igual).
+      if (marca === 'marcado' || marca === 'sin_fuente') {
+        const txId = esIdTransaccionValido(transaction.id) ? transaction.id : null
+        const monto = textoMonto(transaction.amount_in_cents, transaction.currency)
+        await enviarAlertaRevision([{ restauranteId, motivo: guarda.motivo, referencia: reference, txId, monto }], etq, 'pago')
+      }
       return { tipo: 'estado_cambio', motivo: guarda.motivo }
     }
   }
@@ -231,13 +252,41 @@ export async function aplicarTransaccionAprobada(
   }
 
   return { tipo: 'aplicado', plan, periodo, planAnterior, planExpira, diasCredito }
+
+  // APPROVED que no se puede aplicar (CIERRE 6b, D-HIGH-5 / C-6): plata cobrada
+  // sin plan otorgado. UNA alerta al admin, y si es automatico la fila pasa a
+  // REVISION para que la conciliacion de manana no vuelva a alertar. Si la alerta
+  // o la marca fallan se devuelve 'error': el reintento de Wompi las repite, y la
+  // clave de idempotencia evita el segundo correo.
+  async function pagoAprobadoSinAplicar(
+    motivo: MotivoSinAplicar,
+    resultado: ResultadoAplicar
+  ): Promise<ResultadoAplicar> {
+    // La conciliacion marca y alerta por su cuenta (decidirTrasAplicar).
+    if (origen === 'conciliacion') return resultado
+    const alertada = await enviarAlertaPagoSinAplicar(
+      {
+        motivo,
+        txId: esIdTransaccionValido(transaction.id) ? transaction.id : null,
+        referencia: reference!,
+        restauranteId,
+        centavosRecibidos: transaction.amount_in_cents,
+        monedaRecibida: transaction.currency,
+        centavosEsperados: centavosDe(plan, periodo),
+      },
+      etq
+    )
+    const marca = periodoDeReferenciaAutomatica(reference!)
+      ? await marcarRevisionCobroAutomatico(admin, transaction, restauranteId, `aprobado sin aplicar: ${motivo}`, etq)
+      : 'sin_fuente'
+    return alertada && marca !== 'error' ? resultado : { tipo: 'error' }
+  }
 }
 
-// ── REVISION por la guarda del cobro automatico (CIERRE 6a) ──────────────
+// ── REVISION de un cobro automatico (CIERRE 6a) ──────────────────────────
 // Por el camino compartido de fallo (CAS desde NULL o INICIADO, sin correo al
-// dueno: no sabemos que decirle). Se marca la fila que reclamo ESE periodo.
-// Alerta al admin solo si esta entrega gano la marca (las reentregas no
-// re-alertan) o si no hay fila que marcar (la plata entro igual).
+// dueno: no sabemos que decirle). Se marca la fila que reclamo ESE periodo. La
+// alerta es de quien llama.
 async function marcarRevisionCobroAutomatico(
   admin: ReturnType<typeof createAdminClient>,
   transaction: WompiTransaction,
@@ -247,9 +296,6 @@ async function marcarRevisionCobroAutomatico(
 ): Promise<MarcaFallo | 'sin_fuente'> {
   const reference = transaction.reference as string
   const periodoFacturado = periodoDeReferenciaAutomatica(reference)
-  const txId = esIdTransaccionValido(transaction.id) ? transaction.id : null
-  const alertar = () =>
-    enviarAlertaRevision([{ restauranteId, motivo, referencia: reference, txId }], etq, 'pago')
 
   const { data: fuentes, error } = await admin
     .from('fuentes_pago')
@@ -262,7 +308,6 @@ async function marcarRevisionCobroAutomatico(
   }
   if (!fuentes || fuentes.length === 0) {
     console.error(`[${etq}] cobro automatico sin fuente que marcar restaurante=${restauranteId} periodo=${periodoFacturado}`)
-    await alertar()
     return 'sin_fuente'
   }
 
@@ -279,7 +324,6 @@ async function marcarRevisionCobroAutomatico(
     if (marca === 'marcado') resultado = 'marcado'
     else if (marca === 'error' && resultado !== 'marcado') resultado = 'error'
   }
-  if (resultado === 'marcado') await alertar()
   return resultado
 }
 

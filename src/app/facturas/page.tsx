@@ -3,6 +3,7 @@
 import { useEffect } from 'react'
 import { FileText } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { useFacturas } from '@/hooks/data/useFacturas'
@@ -26,8 +27,8 @@ function fechaCorta(iso: string): string {
 
 export default function FacturasPage() {
   const router = useRouter()
-  const { usuario, restaurante: rest, cargando } = useAuth()
-  const { data: facturas, isLoading: facturasCargando } = useFacturas(rest?.id)
+  const { usuario, restaurante: rest, cargando, errorRestaurante, mutateRestaurante } = useAuth()
+  const { data: facturas, error: errorFacturas, mutate: mutateFacturas } = useFacturas(rest?.id)
 
   useEffect(() => {
     if (!cargando && !usuario) {
@@ -35,7 +36,20 @@ export default function FacturasPage() {
     }
   }, [cargando, usuario, router])
 
-  if (cargando || (rest?.id && facturasCargando)) {
+  // Un fallo nunca se ve como "Aún no tienes pagos" (S-03, CIERRE 6b). Si solo
+  // falla un refresco, SWR conserva la lista y la página sigue igual.
+  const fallaFacturas = !!errorFacturas && facturas === undefined
+  if (usuario && (errorRestaurante || fallaFacturas)) {
+    return (
+      <ErrorCarga
+        titulo="No pudimos cargar tus facturas"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => errorRestaurante ? mutateRestaurante() : mutateFacturas()}
+      />
+    )
+  }
+
+  if (cargando || (rest?.id && facturas === undefined)) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-primary)' }}>
         <div style={{ textAlign: 'center' }}>

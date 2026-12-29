@@ -71,14 +71,20 @@ export async function POST(request: Request) {
   // Condicional sobre lo que se LEYO: si la fila cambio entre la lectura y la
   // escritura (un pago que entro, otra pestana que cancelo), no se escribe nada
   // y el usuario lo ve, en vez de pisar un estado que no conocemos.
+  // plan_expira tambien (N3, CIERRE 6b): una renovacion del MISMO plan solo mueve
+  // esa columna, y agendar con la fecha vieja le quitaria el periodo recien pagado.
   const admin = createAdminClient()
-  const { data: filas, error: errUpd } = await admin
+  const escritura = admin
     .from('restaurantes')
     .update(cambios)
     .eq('id', rest.id)
     .eq('plan', rest.plan)
     .is('plan_programado', null)
-    .select('id')
+  const { data: filas, error: errUpd } = await (
+    rest.plan_expira === null
+      ? escritura.is('plan_expira', null)
+      : escritura.eq('plan_expira', rest.plan_expira)
+  ).select('id')
   if (errUpd) {
     console.error('[suscripcion/cancelar] update fallo:', errUpd.message)
     return NextResponse.json({ error: MSG_ERROR }, { status: 500 })
