@@ -34,17 +34,18 @@ export interface ComboAdmin {
   combo_platos: { plato_id: string; variante_id: string | null; platos?: { nombre: string; precio: number } | null }[]
 }
 
-async function fetchCombosPublic(restauranteId: string): Promise<ComboPublico[]> {
+// Ambas lecturas lanzan si fallan: un fallo no es "sin combos".
+export async function fetchCombosPublic(restauranteId: string): Promise<ComboPublico[]> {
   const supabase = createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('combos')
     .select('*, combo_platos(plato_id, variante_id, platos(nombre, precio))')
     .eq('restaurante_id', restauranteId)
     .eq('activo', true)
     .order('created_at', { ascending: false })
 
-  if (!data) return []
-  return (data as any[]).map((c: any) => ({
+  if (error) throw error
+  return ((data ?? []) as any[]).map((c: any) => ({
     id: c.id,
     nombre: c.nombre,
     descripcion: c.descripcion ?? null,
@@ -64,13 +65,14 @@ async function fetchCombosPublic(restauranteId: string): Promise<ComboPublico[]>
   }))
 }
 
-async function fetchCombosAdmin(restauranteId: string): Promise<ComboAdmin[]> {
+export async function fetchCombosAdmin(restauranteId: string): Promise<ComboAdmin[]> {
   const supabase = createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('combos')
     .select('*, combo_platos(plato_id, variante_id, platos(nombre, precio))')
     .eq('restaurante_id', restauranteId)
     .order('created_at', { ascending: false })
+  if (error) throw error
   return (data ?? []) as ComboAdmin[]
 }
 

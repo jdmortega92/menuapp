@@ -3,13 +3,16 @@
 import useSWR from 'swr'
 import { createClient } from '@/lib/supabase-browser'
 
-async function fetchRestauranteBySlug(slug: string) {
+// Lanza si la lectura falla; null SOLO si la consulta salió bien y no hay fila
+// (por eso maybeSingle: single() también da error con cero filas).
+export async function fetchRestauranteBySlug(slug: string) {
   const supabase = createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('restaurantes')
     .select('*')
     .eq('slug', slug)
-    .single()
+    .maybeSingle()
+  if (error) throw error
   return data
 }
 

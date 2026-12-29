@@ -4,7 +4,8 @@ import useSWR from 'swr'
 import { createClient } from '@/lib/supabase-browser'
 import type { Categoria, Plato } from '@/types'
 
-async function fetchCategoriasYPlatos(restauranteId: string): Promise<{ categorias: Categoria[]; platos: Plato[] }> {
+// Lanza si falla cualquiera de las dos lecturas: un fallo no es un menú vacío.
+export async function fetchCategoriasYPlatos(restauranteId: string): Promise<{ categorias: Categoria[]; platos: Plato[] }> {
   const supabase = createClient()
   const [catsRes, platosRes] = await Promise.all([
     supabase
@@ -19,6 +20,8 @@ async function fetchCategoriasYPlatos(restauranteId: string): Promise<{ categori
       .order('orden', { ascending: true })
       .order('orden', { ascending: true, foreignTable: 'plato_variantes' }),
   ])
+  const error = catsRes.error ?? platosRes.error
+  if (error) throw error
   return {
     categorias: (catsRes.data ?? []) as Categoria[],
     platos: (platosRes.data ?? []) as Plato[],

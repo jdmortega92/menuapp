@@ -4,11 +4,29 @@ import type { CSSProperties } from 'react'
 import { Plus, Minus } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Modal from '@/components/ui/Modal'
+import ErrorCarga from '@/components/ui/ErrorCarga'
+import AvisoQuitados from '@/components/menu-publico/AvisoQuitados'
 import { formatoPrecio } from '@/lib/precio'
 import { textoSobre } from '@/lib/temaColor'
+import type { EstadoEnvio } from '@/hooks/useCart'
+
+// Botón de ancho completo del pie, con los colores del tema.
+const estiloBotonPie: CSSProperties = {
+  width: '100%',
+  border: 'none',
+  background: 'var(--theme-text)',
+  color: 'var(--theme-bg)',
+  borderRadius: 'var(--theme-radius-button)',
+  padding: '16px',
+  fontSize: '15px',
+  fontWeight: 500,
+  fontFamily: 'inherit',
+  cursor: 'pointer',
+}
 
 // Modal "Tu pedido" del menú público. El estado mostrarPedido vive en la página
-// (llega como isOpen). CTA según contexto: QR → mostrar al mesero; web con
+// (llega como isOpen). CTA según contexto: pedido vacío → volver al menú; QR →
+// mostrar al mesero; web con la configuración sin cargar → reintentar; web con
 // WhatsApp activo → pedir por WhatsApp (onPedir NO cierra el modal, igual que
 // siempre); web sin WhatsApp → mostrar en caja.
 export default function PedidoModal({
@@ -27,6 +45,12 @@ export default function PedidoModal({
   themeClass,
   themeStyle,
   whatsappActivo,
+  errorWhatsapp,
+  onReintentarWhatsapp,
+  estadoEnvio,
+  onEnviarSinConfirmar,
+  quitados,
+  onEntendido,
 }: {
   isOpen: boolean
   onClose: () => void
@@ -43,7 +67,17 @@ export default function PedidoModal({
   themeClass: string
   themeStyle: CSSProperties
   whatsappActivo: boolean | undefined
+  /** No se pudo leer si el restaurante recibe pedidos por WhatsApp. */
+  errorWhatsapp: boolean
+  onReintentarWhatsapp: () => Promise<unknown>
+  estadoEnvio: EstadoEnvio
+  onEnviarSinConfirmar: () => void
+  /** Lo que salió del pedido por no estar disponible, hasta "Entendido". */
+  quitados: { nombres: string[]; alEnviar: boolean }
+  onEntendido: () => void
 }) {
+  const vacio = itemsPedido.length === 0
+  const revisando = estadoEnvio === 'revisando'
   return (
     <Modal
       isOpen={isOpen}
@@ -54,12 +88,27 @@ export default function PedidoModal({
       themeClass={themeClass}
       themeStyle={themeStyle}
     >
-      {esQR && (
+      {esQR && !vacio && (
         <div style={{ padding: '12px 20px', background: 'var(--tema-info-fondo)', fontSize: '12px', color: 'var(--tema-info)' }}>
           Mesa {qrMesa?.replace('mesa', '')} · Muéstrale este resumen al mesero
         </div>
       )}
+      {vacio ? (
+        <div style={{ padding: '24px 20px', textAlign: 'center', fontFamily: 'var(--theme-font-body)' }}>
+          {quitados.nombres.length > 0 && (
+            <div role="alert" style={{ marginBottom: '20px' }}>
+              <div style={{ fontSize: '15px', fontWeight: 500, color: 'var(--theme-text)' }}>Ya no queda nada disponible en tu pedido</div>
+              <div style={{ fontSize: '13px', color: 'var(--theme-text-muted)', marginTop: '6px', overflowWrap: 'break-word' }}>{quitados.nombres.join(', ')}</div>
+              <div style={{ fontSize: '13px', color: 'var(--theme-text-muted)', marginTop: '6px' }}>Vuelve al menú y elige otra cosa.</div>
+            </div>
+          )}
+          <button type="button" onClick={() => { onEntendido(); onClose() }} className="tap-cta" style={estiloBotonPie}>Volver al menú</button>
+        </div>
+      ) : (
       <div style={{ padding: '16px 20px' }}>
+        {quitados.nombres.length > 0 && (
+          <AvisoQuitados nombres={quitados.nombres} alEnviar={quitados.alEnviar} onEntendido={onEntendido} />
+        )}
         {itemsPedido.map((item: any) => (
           <div key={item.cartKey} style={{
             display: 'flex',
@@ -125,7 +174,7 @@ export default function PedidoModal({
           </div>
         ))}
         <div style={{ marginTop: '14px' }}>
-          <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder={esQR ? 'Nota para el mesero (opcional)' : 'Nota para el restaurante (opcional)'}
+          <input value={nota} disabled={revisando} onChange={(e) => setNota(e.target.value)} placeholder={esQR ? 'Nota para el mesero (opcional)' : 'Nota para el restaurante (opcional)'}
             style={{
               width: '100%',
               padding: '10px 12px',
@@ -164,20 +213,34 @@ export default function PedidoModal({
             </div>
             <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginTop: '8px' }}>El mesero tomará tu pedido desde esta pantalla</div>
           </div>
+        ) : errorWhatsapp ? (
+          <div style={{ marginTop: '16px' }}>
+            <ErrorCarga publico forma="aviso" titulo="No pudimos cargar el WhatsApp del restaurante." onReintentar={onReintentarWhatsapp} />
+          </div>
+        ) : whatsappActivo && estadoEnvio === 'sin-confirmar' ? (
+          <div role="alert" style={{ marginTop: '16px', textAlign: 'center' }}>
+            <div style={{ fontSize: '13px', color: 'var(--theme-text)', marginBottom: '12px' }}>No pudimos confirmar si todo está disponible.</div>
+            <button type="button" onClick={onPedir} className="tap-cta" style={estiloBotonPie}>Reintentar</button>
+            <button type="button" onClick={onEnviarSinConfirmar} className="tap-cta" style={{
+              ...estiloBotonPie,
+              marginTop: '8px',
+              background: 'transparent',
+              color: 'var(--theme-text)',
+              border: '1px solid var(--theme-border-strong)',
+            }}>Enviar de todos modos</button>
+          </div>
         ) : whatsappActivo ? (
           <div style={{ marginTop: '16px', textAlign: 'center' }}>
-            <div onClick={onPedir} className="tap-cta" style={{
+            <button type="button" onClick={onPedir} disabled={revisando} className="tap-cta" style={{
+              ...estiloBotonPie,
               background: '#25D366',
               // Verde de WhatsApp intacto; texto oscuro (~8.8:1) en vez de blanco (1.98:1).
               color: textoSobre('#25D366'),
-              borderRadius: 'var(--theme-radius-button)',
-              padding: '16px',
-              fontSize: '15px',
-              fontWeight: 500,
-              cursor: 'pointer',
+              cursor: revisando ? 'default' : 'pointer',
+              opacity: revisando ? 0.6 : 1,
             }}>
-              Pedir por WhatsApp
-            </div>
+              {revisando ? 'Confirmando disponibilidad...' : 'Pedir por WhatsApp'}
+            </button>
             <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginTop: '8px' }}>Se abrirá WhatsApp con tu pedido listo</div>
           </div>
         ) : (
@@ -195,6 +258,7 @@ export default function PedidoModal({
           </div>
         )}
       </div>
+      )}
     </Modal>
   )
 }

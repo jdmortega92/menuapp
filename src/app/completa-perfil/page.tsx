@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase-browser'
+import { generarSlug } from '@/lib/slug'
 import Select from '@/components/ui/Select'
 import { TIPOS_NEGOCIO, MAX_TIPO_DETALLE, tipoDetalleParaGuardar } from '@/lib/tiposNegocio'
 
@@ -36,15 +37,6 @@ export default function CompletaPerfilPage() {
     getUser()
   }, [router])
 
-  function generarSlug(nombre: string): string {
-    return nombre
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-  }
-
   async function handleCompletar(e: React.FormEvent) {
     e.preventDefault()
     setError('')
@@ -59,7 +51,7 @@ export default function CompletaPerfilPage() {
       return
     }
 
-    const slug = generarSlug(nombre)
+    const slug = generarSlug(nombre, ciudad)
 
     const { error: insertError } = await supabase
       .from('restaurantes')

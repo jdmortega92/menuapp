@@ -1,6 +1,7 @@
 'use client'
 
 import { isCurrentlyVisible } from '@/lib/visibility'
+import { comboSeSirve, estadoDesdeMenu } from '@/lib/pedidoDisponible'
 
 // ── useMenuVisibility — cadena de visibilidad del menú público ──
 // Derivación PURA (sin estado, sin fetch): categorías por horario → platos
@@ -43,27 +44,20 @@ export function useMenuVisibility({
   // IDs de platos visibles por horario
   const platosVisiblesIds = new Set<string>(categoriasPorHorario.flatMap((c: any) => c.platos.map((p: any) => p.id)))
 
-  // Filtrar combos: solo mostrar si TODOS sus platos son visibles
-  const combosVisibles = combosEnriquecidos.filter((combo: any) => {
+  // Visibles por horario Y no agotados: lo que se puede pedir ya (CIERRE 7b).
+  const platosPediblesIds = new Set<string>(
+    categoriasPorHorario.flatMap((c: any) => c.platos.filter((p: any) => p.disponible).map((p: any) => p.id))
+  )
+
+  // Filtrar combos: solo mostrar si se pueden servir completos. La regla (día y
+  // horario del combo, cada plato en horario y sin agotar) vive en
+  // lib/pedidoDisponible, la misma que decide qué sale del pedido.
+  const estadoMenu = estadoDesdeMenu(categorias, combosEnriquecidos)
+  const combosVisibles = combosEnriquecidos.filter((combo: any) =>
     // Excluir combos sin precio válido
-    if (combo.precio === null || combo.precio === undefined) return false
-
-    // Restricciones propias del combo (solo si están configuradas)
-    const hasDias = combo.dias && combo.dias.length > 0
-    const hasHorario = combo.horario_inicio && combo.horario_fin
-    if (hasDias || hasHorario) {
-      const visible = isCurrentlyVisible({
-        dias: hasDias ? combo.dias : null,
-        horaInicio: hasHorario ? combo.horario_inicio : null,
-        horaFin: hasHorario ? combo.horario_fin : null,
-        ahora,
-      })
-      if (!visible) return false
-    }
-
-    const platosDelCombo = categorias.flatMap((c: any) => c.platos).filter((p: any) => combo.platosIds?.includes(p.id))
-    return platosDelCombo.every((p: any) => platosVisiblesIds.has(p.id))
-  })
+    combo.precio !== null && combo.precio !== undefined
+    && comboSeSirve(estadoMenu.combos.get(combo.id), estadoMenu.platos, ahora)
+  )
 
   // Filtrar promos: solo mostrar si TODOS sus platos son visibles Y la promo es válida
   const promosVisibles = promosPublico.filter((promo: any) => {
@@ -82,8 +76,9 @@ export function useMenuVisibility({
     horaFin: platoDia?.horaFin,
     ahora,
   })
-  const platoDiaVisible = platoDia && platoDiaEnHorario && platosVisiblesIds.has(platoDia.id)
-  const platoGanadorVisible = platoGanador && platosVisiblesIds.has(platoGanador.id)
+  // Agotado = no se destaca; el plato vuelve al listado con su "Agotado".
+  const platoDiaVisible = platoDia && platoDiaEnHorario && platosPediblesIds.has(platoDia.id)
+  const platoGanadorVisible = platoGanador && platosPediblesIds.has(platoGanador.id)
 
   // Sorpréndeme ya no se decide aqui: la regla completa (2 categorias exactas,
   // ambas abiertas, plan, toggle, busqueda) vive en lib/sorprendeme y la aplica
@@ -113,7 +108,7 @@ export function useMenuVisibility({
   return {
     horaActual,
     categoriasPorHorario,
-    platosVisiblesIds,
+    estadoMenu,
     combosVisibles,
     promosVisibles,
     platoDiaVisible,

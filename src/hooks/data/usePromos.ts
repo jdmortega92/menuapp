@@ -31,17 +31,18 @@ export interface PromoAdmin {
   promo_platos: { plato_id: string; variante_id: string | null; platos?: { nombre: string } | null }[]
 }
 
-async function fetchPromosPublic(restauranteId: string): Promise<PromoPublica[]> {
+// Ambas lecturas lanzan si fallan: un fallo no es "sin promociones".
+export async function fetchPromosPublic(restauranteId: string): Promise<PromoPublica[]> {
   const supabase = createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('promos')
     .select('*, promo_platos(plato_id, variante_id, platos(nombre))')
     .eq('restaurante_id', restauranteId)
     .eq('activo', true)
     .order('created_at', { ascending: false })
 
-  if (!data) return []
-  return (data as any[]).map((p) => ({
+  if (error) throw error
+  return ((data ?? []) as any[]).map((p) => ({
     id: p.id,
     nombre: p.nombre,
     descripcion: p.descripcion ?? null,
@@ -57,13 +58,14 @@ async function fetchPromosPublic(restauranteId: string): Promise<PromoPublica[]>
   }))
 }
 
-async function fetchPromosAdmin(restauranteId: string): Promise<PromoAdmin[]> {
+export async function fetchPromosAdmin(restauranteId: string): Promise<PromoAdmin[]> {
   const supabase = createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('promos')
     .select('*, promo_platos(plato_id, variante_id, platos(nombre))')
     .eq('restaurante_id', restauranteId)
     .order('created_at', { ascending: false })
+  if (error) throw error
   return (data ?? []) as PromoAdmin[]
 }
 

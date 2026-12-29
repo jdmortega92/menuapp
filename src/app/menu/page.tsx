@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Search, Lock, X, ExternalLink, Utensils, Tag, Sparkles, BadgePercent, ConciergeBell, Trophy, PackageOpen, Clock, Check, TriangleAlert } from 'lucide-react'
 import Icono, { estiloBotonIcono } from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { useCategoriasYPlatos } from '@/hooks/data/useCategoriasYPlatos'
@@ -55,14 +56,22 @@ export default function MiMenuPage() {
   const esBasico = plan === 'basico' || plan === 'pro'
 
   // ── SWR data hooks ──
-  const { data: catsAndPlatos, mutate: mutateCategoriasYPlatos } = useCategoriasYPlatos(rest?.id)
+  const { data: catsAndPlatos, error: errorCyp, mutate: mutateCategoriasYPlatos } = useCategoriasYPlatos(rest?.id)
   const { data: platoDiaSwr } = usePlatoDelDia(rest?.id, { includeInactive: true })
-  const { data: combosSwr, mutate: mutateCombos } = useCombos(rest?.id, { includeInactive: true })
-  const { data: promosSwr, mutate: mutatePromos } = usePromos(rest?.id, { includeInactive: true })
-  const { data: configSwr, mutate: mutateConfig } = useConfigRestaurante(rest?.id)
+  const { data: combosSwr, error: errorCombos, mutate: mutateCombos } = useCombos(rest?.id, { includeInactive: true })
+  const { data: promosSwr, error: errorPromos, mutate: mutatePromos } = usePromos(rest?.id, { includeInactive: true })
+  const { data: configSwr, error: errorConfig, mutate: mutateConfig } = useConfigRestaurante(rest?.id)
   const { data: platoGanadorSwr } = usePlatoGanador(rest?.id, { includeInactive: true })
 
   const cargandoMenu = !catsAndPlatos || !configSwr
+  // Falló y no hay nada cargado (CIERRE 7b). Si solo falla un refresco, SWR
+  // conserva los datos y la página sigue igual.
+  const fallaCyp = !!errorCyp && catsAndPlatos === undefined
+  const fallaConfig = !!errorConfig && configSwr === undefined
+  const fallaCombos = !!errorCombos && combosSwr === undefined
+  const fallaPromos = !!errorPromos && promosSwr === undefined
+  // Sin las dos listas, los conteos de los modales de borrado dirían 0 en falso.
+  const vinculosSinRevisar = combosSwr === undefined || promosSwr === undefined
 
   // ── Fotos por plan (STRATEGIC.2) ──
   // Cupo VIVO en gratis nunca-pago: cuenta platos con foto en TODO el menú (borrar
@@ -834,6 +843,16 @@ export default function MiMenuPage() {
       })).filter(cat => cat.platos.length > 0)
     : categorias
   const totalResultados = categoriasFiltradas.reduce((sum, cat) => sum + cat.platos.length, 0)
+  if (!cargandoAuth && usuario && (fallaCyp || fallaConfig)) {
+    return (
+      <ErrorCarga
+        titulo="No pudimos cargar tu menú"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => Promise.all([fallaCyp && mutateCategoriasYPlatos(), fallaConfig && mutateConfig()])}
+      />
+    )
+  }
+
   if (cargandoAuth || cargandoMenu) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-primary)' }}>
@@ -846,6 +865,12 @@ export default function MiMenuPage() {
   }
 
   if (!usuario) return null
+
+  const avisoVinculos = vinculosSinRevisar && (
+    <div style={{ fontSize: '13px', color: 'var(--color-warning)', marginBottom: '10px' }}>
+      No pudimos revisar si está en algún combo o promoción. Si lo está, también puede cambiar o eliminarse.
+    </div>
+  )
   return (
     <div style={{ background: 'var(--bg-primary)', minHeight: '100vh' }}>
       <div style={{ maxWidth: '500px', minWidth: '320px', margin: '0 auto', paddingBottom: '80px' }}>
@@ -1013,7 +1038,14 @@ export default function MiMenuPage() {
             {/* === COMBOS === */}
             {subTab === 'combos' && (
               <div style={{ padding: '14px 20px' }}>
-                {combosSwr !== undefined && combos.length === 0 && !mostrarFormCombo ? (
+                {fallaCombos && !mostrarFormCombo ? (
+                  <ErrorCarga
+                    forma="bloque"
+                    titulo="No pudimos cargar tus combos"
+                    detalle="Siguen guardados. Revisa tu conexión e intenta de nuevo."
+                    onReintentar={() => mutateCombos()}
+                  />
+                ) : combosSwr !== undefined && combos.length === 0 && !mostrarFormCombo ? (
                   <div style={{ textAlign: 'center', padding: '30px 0' }}>
                     <div style={{ marginBottom: '8px', color: 'var(--text-tertiary)' }}><Icono icono={PackageOpen} size={40} /></div>
                     <div style={{ fontSize: '14px', fontWeight: 500, marginBottom: '4px' }}>Sin combos</div>
@@ -1099,7 +1131,14 @@ export default function MiMenuPage() {
             {/* === PROMOS === */}
             {subTab === 'promos' && (
               <div style={{ padding: '14px 20px' }}>
-                {promosSwr !== undefined && promos.length === 0 && !mostrarFormPromo ? (
+                {fallaPromos && !mostrarFormPromo ? (
+                  <ErrorCarga
+                    forma="bloque"
+                    titulo="No pudimos cargar tus promociones"
+                    detalle="Siguen guardadas. Revisa tu conexión e intenta de nuevo."
+                    onReintentar={() => mutatePromos()}
+                  />
+                ) : promosSwr !== undefined && promos.length === 0 && !mostrarFormPromo ? (
                   <div style={{ textAlign: 'center', padding: '30px 0' }}>
                     <div style={{ marginBottom: '8px', color: 'var(--text-tertiary)' }}><Icono icono={BadgePercent} size={40} /></div>
                     <div style={{ fontSize: '14px', fontWeight: 500, marginBottom: '4px' }}>Sin promociones</div>
@@ -1367,6 +1406,7 @@ export default function MiMenuPage() {
                   Vinculado a {textoVinc}.
                 </div>
               )}
+              {avisoVinculos}
 
               {esDiaActual && (
                 <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-danger)', marginBottom: '8px' }}>
@@ -1410,6 +1450,7 @@ export default function MiMenuPage() {
                   Vinculada a {textoVinc}.
                 </div>
               )}
+              {avisoVinculos}
 
               {esDiaActual && (
                 <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-danger)', marginBottom: '8px' }}>

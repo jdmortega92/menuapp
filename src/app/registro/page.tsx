@@ -4,6 +4,7 @@ import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { registrarConEmail, loginConGoogle } from '@/lib/auth'
 import { createClient } from '@/lib/supabase-browser'
+import { generarSlug } from '@/lib/slug'
 import PasswordInput from '@/components/ui/PasswordInput'
 import { isPasswordValid, getPasswordError } from '@/lib/passwordValidation'
 import PhoneInput from '@/components/ui/PhoneInput'
@@ -46,12 +47,7 @@ function RegistroContent() {
 
   async function crearRestaurante(userId: string) {
     const supabase = createClient()
-    const slug = nombre
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
+    const slug = generarSlug(nombre, ciudad)
 
     const { error: dbError } = await supabase
       .from('restaurantes')

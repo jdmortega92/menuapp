@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from 'next/navigation'
 import { Dices, X, ChevronDown, ChevronUp, Utensils, UtensilsCrossed } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import { createClient } from '@/lib/supabase-browser'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import QtyControl from '@/components/menu-publico/QtyControl'
 import PedidoModal from '@/components/menu-publico/PedidoModal'
 import ComboDetalleModal from '@/components/menu-publico/ComboDetalleModal'
@@ -57,19 +58,31 @@ export default function MenuPublicoPage() {
   type PlatoDetalleModo = 'normal' | 'ganador' | 'platoDia'
   const [platoDetalle, setPlatoDetalle] = useState<{ id: string; modo: PlatoDetalleModo } | null>(null)
 
-  const { data: restaurante, isLoading: cargandoRest } = useRestauranteBySlug(slug)
+  const { data: restaurante, isLoading: cargandoRest, error: errorRest, mutate: mutateRest } = useRestauranteBySlug(slug)
   const restId = restaurante?.id ?? null
 
-  const { data: cyp, isLoading: l1 } = useCategoriasYPlatos(restId)
+  const { data: cyp, isLoading: l1, error: errorCyp, mutate: mutateCyp } = useCategoriasYPlatos(restId)
   const { data: calif, isLoading: l2 } = useCalificacionesAggregate(restId)
   const { data: platoDiaRaw, isLoading: l3 } = usePlatoDelDia(restId)
-  const { data: combosRaw, isLoading: l4 } = useCombos(restId)
-  const { data: promosRaw, isLoading: l5 } = usePromos(restId)
+  const { data: combosRaw, isLoading: l4, error: errorCombos, mutate: mutateCombos } = useCombos(restId)
+  const { data: promosRaw, isLoading: l5, error: errorPromos, mutate: mutatePromos } = usePromos(restId)
   const { data: platoGanador, isLoading: l6 } = usePlatoGanador(restId)
-  const { data: config, isLoading: l7 } = useConfigRestaurante(restId)
+  const { data: config, isLoading: l7, error: errorConfig, mutate: mutateConfig } = useConfigRestaurante(restId)
   const { data: horariosData, isLoading: l8 } = useHorarios(restId)
 
-  const cargando = cargandoRest || (!!restId && (l1 || l2 || l3 || l4 || l5 || l6 || l7 || l8))
+  // Falló Y no hay nada cargado (CIERRE 7b). Si solo falla un refresco, SWR
+  // conserva los datos y el menú sigue en pantalla.
+  const fallaRest = !!errorRest && restaurante === undefined
+  const fallaCyp = !!errorCyp && cyp === undefined
+  const fallaCombos = !!errorCombos && combosRaw === undefined
+  const fallaPromos = !!errorPromos && promosRaw === undefined
+  const fallaConfig = !!errorConfig && config === undefined
+
+  // Sin datos, isLoading vuelve a true en cada reintento automático de SWR: el
+  // `!falla` evita que la pantalla de error parpadee a "Cargando menú...".
+  const cargando = cargandoRest || (!!restId && (
+    l1 || l2 || l3 || (l4 && !fallaCombos) || (l5 && !fallaPromos) || l6 || (l7 && !fallaConfig) || l8
+  ))
 
   useTick(60_000)
 
@@ -181,7 +194,7 @@ export default function MenuPublicoPage() {
   const ahora = new Date()
   const {
     horaActual,
-    platosVisiblesIds,
+    estadoMenu,
     combosVisibles,
     promosVisibles,
     platoDiaVisible: platoDiaVisibleRaw,
@@ -238,10 +251,19 @@ export default function MenuPublicoPage() {
     itemsPedido,
     totalPedido,
     totalProductos,
+    estadoEnvio,
     pedirPorWhatsApp,
+    enviarSinConfirmar,
+    revisarAlAbrir,
+    quitados,
+    olvidarQuitados,
+    nombresNoDisponibles,
     limpiarNoDisponibles,
   } = useCart({
     todosLosPlatos,
+    estadoMenu,
+    ahora,
+    refrescarMenu: () => { mutateCyp(); mutateCombos() },
     platoDia,
     effDiscount,
     has2x1,
@@ -284,6 +306,29 @@ export default function MenuPublicoPage() {
       onRemove: (e: MouseEvent) => { e.stopPropagation(); quitarDelPedido(cartKey) },
       color,
     }
+  }
+
+  // Los descuentos y combos solo existen en Pro; sin la configuración tampoco se
+  // sabe si están activos, y el precio mostrado podría ir sin su descuento.
+  const faltanOfertas = esProPublico && (
+    fallaConfig || (fallaPromos && !!config?.promos_activo) || (fallaCombos && !!config?.combos_activo)
+  )
+  const reintentarOfertas = () => Promise.all([
+    fallaConfig && mutateConfig(), fallaPromos && mutatePromos(), fallaCombos && mutateCombos(),
+  ])
+
+  // Antes de "Cargando" y de "no encontrado": un fallo de red no es un enlace malo.
+  if (fallaRest || fallaCyp) {
+    return (
+      <ErrorCarga
+        publico
+        titulo="No pudimos cargar el menú"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => fallaRest ? mutateRest() : mutateCyp()}
+        className={restaurante ? themeClass : 'theme-claro'}
+        style={restaurante ? themeStyle : undefined}
+      />
+    )
   }
 
   if (cargando) {
@@ -437,6 +482,17 @@ export default function MenuPublicoPage() {
             })()}
           </div>
         </div>
+
+        {faltanOfertas && (
+          <div style={{ padding: '0 16px 4px' }}>
+            <ErrorCarga
+              publico
+              forma="aviso"
+              titulo="No pudimos cargar las promociones y los combos. Los precios pueden no incluir descuentos."
+              onReintentar={reintentarOfertas}
+            />
+          </div>
+        )}
 
         {/* Buscador */}
         <div style={{ padding: '12px 16px 8px' }}>
@@ -773,8 +829,9 @@ export default function MenuPublicoPage() {
           </div>
         ))}
 
-        {/* Aviso platos no disponibles en pedido */}
-        {totalProductos > 0 && itemsPedido.some(i => !platosVisiblesIds.has(i.plato.id) && !combosVisibles.some((c: any) => c.id === i.plato.id)) && (
+        {/* Aviso platos no disponibles en pedido (agotados, borrados o fuera de
+            horario, según lo ya cargado). Al abrir "Tu pedido" salen solos. */}
+        {nombresNoDisponibles.length > 0 && !mostrarPedido && (
           <div style={{ padding: '0 16px 10px' }}>
             {/* Superficie del tema + acento de aviso (antes: crema fijo con texto del
                 tema encima, ilegible en Oscuro). */}
@@ -786,10 +843,8 @@ export default function MenuPublicoPage() {
               padding: '12px',
             }}>
               <div style={{ fontSize: '12px', fontWeight: 500, color: 'var(--tema-aviso)', marginBottom: '4px' }}>Algunos platos ya no están disponibles</div>
-              <div style={{ fontSize: '11px', color: 'var(--theme-text-muted)', marginBottom: '8px' }}>Estos platos pertenecen a categorías fuera de horario y se eliminarán del pedido.</div>
-              <div onClick={() => {
-                limpiarNoDisponibles((id) => platosVisiblesIds.has(id) || combosVisibles.some((c: any) => c.id === id))
-              }} style={{ fontSize: '12px', color: 'var(--tema-aviso)', fontWeight: 500, cursor: 'pointer' }}>
+              <div style={{ fontSize: '11px', color: 'var(--theme-text-muted)', marginBottom: '8px' }}>Se quitarán de tu pedido: {nombresNoDisponibles.join(', ')}</div>
+              <div onClick={limpiarNoDisponibles} style={{ fontSize: '12px', color: 'var(--tema-aviso)', fontWeight: 500, cursor: 'pointer' }}>
                 Limpiar platos no disponibles →
               </div>
             </div>
@@ -802,7 +857,7 @@ export default function MenuPublicoPage() {
             totalProductos={totalProductos}
             itemsPedido={itemsPedido}
             totalPedido={totalPedido}
-            onOpen={() => setMostrarPedido(true)}
+            onOpen={() => { setMostrarPedido(true); revisarAlAbrir() }}
           />
         )}
 
@@ -822,7 +877,13 @@ export default function MenuPublicoPage() {
           color={color}
           themeClass={themeClass}
           themeStyle={themeStyle}
-          whatsappActivo={config?.whatsapp_activo}
+          whatsappActivo={!!config?.whatsapp_activo && !!restaurante.whatsapp}
+          errorWhatsapp={fallaConfig}
+          onReintentarWhatsapp={() => mutateConfig()}
+          estadoEnvio={estadoEnvio}
+          onEnviarSinConfirmar={enviarSinConfirmar}
+          quitados={quitados}
+          onEntendido={olvidarQuitados}
         />
         {/* Modal detalle plato (con calificar anidado, ver PlatoDetalleModal) */}
         {platoDetalle && (() => {

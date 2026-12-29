@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { ChevronDown, Lock, ImagePlus, ArrowRight, Check } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import ErrorCarga from '@/components/ui/ErrorCarga'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { useConfigRestaurante } from '@/hooks/data/useConfigRestaurante'
@@ -31,11 +32,14 @@ export default function ConfigPage() {
   const esBasico = plan === 'basico' || plan === 'pro'
   const esPro = plan === 'pro'
 
-  const { data: configData, mutate: mutateConfig } = useConfigRestaurante(rest?.id)
+  const { data: configData, error: errorConfig, mutate: mutateConfig } = useConfigRestaurante(rest?.id)
   const { data: horariosData, mutate: mutateHorarios } = useHorarios(rest?.id)
-  const { data: catsAndPlatosData } = useCategoriasYPlatos(rest?.id)
+  const { data: catsAndPlatosData, error: errorCyp, mutate: mutateCyp } = useCategoriasYPlatos(rest?.id)
 
   const cargandoConfig = !configData || !horariosData || !catsAndPlatosData
+  // Falló y no hay nada cargado: sin esto, "Cargando..." no terminaría nunca.
+  const fallaConfig = !!errorConfig && configData === undefined
+  const fallaCyp = !!errorCyp && catsAndPlatosData === undefined
 
   const categoriasDisponibles = useMemo(
     () => catsAndPlatosData?.categorias.map(c => ({ id: c.id, nombre: c.nombre })) ?? [],
@@ -481,6 +485,16 @@ export default function ConfigPage() {
     setGuardadoApariencia(true)
     setTimeout(() => setGuardadoApariencia(false), 2000)
   }
+  if (!cargandoAuth && usuario && (fallaConfig || fallaCyp)) {
+    return (
+      <ErrorCarga
+        titulo="No pudimos cargar tu configuración"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => Promise.all([fallaConfig && mutateConfig(), fallaCyp && mutateCyp()])}
+      />
+    )
+  }
+
   if (cargandoAuth || cargandoConfig) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-primary)' }}>
