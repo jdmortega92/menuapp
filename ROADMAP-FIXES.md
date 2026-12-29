@@ -498,6 +498,71 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 
 ## Items
 
+### CIERRE 6b - Pagos blindados antes de cobrar de verdad - CLOSED
+- **Closed**: 2026-12-29. Migraciones 20261229000000 y 20261229000001 ya corridas en produccion.
+- **Hecho**:
+  - Una lectura fallida responde 500 y Wompi reintenta.
+  - Pago aprobado sin aplicar = una alerta por correo y aviso al cliente de no pagar de nuevo.
+  - El checkout rechaza llaves mezcladas.
+  - Limite de tiempo en Wompi y en el cron (maxDuration 300).
+  - El RPC respeta la cancelacion en cobros automaticos.
+  - Al vencer se apaga la renovacion.
+  - Pantallas de error con reintento.
+  - Fotos solo del dueno.
+- **Smoke**:
+  - Local: bloqueo de red y pago con monto distinto.
+  - Produccion: renovacion Pro aplicada por el webhook y aviso de pago sin aplicar.
+  - Tests: 958.
+- **Pendiente**:
+  - Ver la pantalla de cobro fallido con el freno suelto (5c).
+  - Barrido de vencidos en el cron real.
+  - En local Wompi rechaza el retorno a localhost.
+- **Commit**: 58db6db.
+
+### CIERRE 7b - Pedidos sin agotados y errores de carga del menu - CLOSED
+- **Closed**: 2026-12-29.
+- **Hecho**:
+  - Los agotados, borrados o fuera de horario salen del pedido al abrirlo y al enviarlo.
+  - Si no se puede comprobar, se puede reintentar o enviar igual.
+  - Las lecturas fallidas muestran error.
+  - Los slugs reservados o vacios agregan la ciudad.
+- **Smoke**:
+  - Local: casos 1 a 5.
+  - Tests: 868.
+- **Pendiente**:
+  - Prueba con celular en produccion (mesa, agotado, Instagram, iPhone).
+- **Commit**: c6fa13a.
+
+### CIERRE 7 - Dominio menuapp.com.co y pagina de inicio - CLOSED
+- **Closed**: 2026-12-24.
+- **Hecho**:
+  - Inicio con logo y Proximamente.
+  - URL publica unica en lib/urls.
+  - El QR usa el dominio nuevo.
+  - menuapp-iota.vercel.app sigue activo porque ahi llegan los eventos de Wompi.
+- **Tests**: 811.
+- **Pendiente**:
+  - www sin configurar.
+  - Boton Ingresar en el inicio.
+- **Commit**: b8fa4ca.
+
+### CIERRE 6a - Cambio de plan con credito de dias - CLOSED
+- **Closed**: 2026-12-29.
+- **Hecho**:
+  - Al subir de plan los dias restantes se vuelven credito.
+  - No se baja de plan con dias vigentes.
+  - El enlace de pago vence a los 30 minutos.
+  - Un cobro en curso bloquea otra compra.
+  - contacto@menuapp.com.co en toda la app.
+- **Decision**: revierte "sin prorrateo" (la nota anterior de este mismo archivo).
+- **Smoke**:
+  - Local: L1 a L11.
+  - Produccion: P1 a P3.
+  - Tests: 807.
+- **Pendiente**:
+  - Cierre 10: textos del correo de cambio a anual, dias de credito en el aviso de listo, nombres de funciones unificados, mensaje al entrar con clave en cuentas de Google.
+- **Commit**: 41a9026.
+
 ### AUD-5b Conciliacion de cobros automaticos (CIERRE 5b) - CLOSED
 - **Closed**: 2026-10-27. Migracion 20261027000000_cobro_reconciliacion.sql aplicada en produccion antes del deploy.
 - **Hecho**:
