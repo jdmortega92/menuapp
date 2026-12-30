@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase-browser'
 import { generarSlug } from '@/lib/slug'
+import AceptacionLegal from '@/components/AceptacionLegal'
 import Select from '@/components/ui/Select'
 import { TIPOS_NEGOCIO, MAX_TIPO_DETALLE, tipoDetalleParaGuardar } from '@/lib/tiposNegocio'
 
@@ -301,6 +302,7 @@ export default function CompletaPerfilPage() {
           >
             {cargando ? 'Guardando...' : 'Continuar'}
           </button>
+          <AceptacionLegal />
 
           <p
             style={{

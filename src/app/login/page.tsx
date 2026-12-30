@@ -3,6 +3,7 @@
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { loginConEmail, loginConGoogle } from '@/lib/auth'
+import AceptacionLegal from '@/components/AceptacionLegal'
 import PasswordInput from '@/components/ui/PasswordInput'
 import Modal from '@/components/ui/Modal'
 
@@ -115,12 +116,12 @@ function LoginContent() {
             cursor: 'pointer',
             fontFamily: 'var(--font-body)',
             color: 'var(--text-primary)',
-            marginBottom: '16px',
             transition: 'all 150ms ease',
           }}
         >
           Continuar con Google
         </button>
+        <AceptacionLegal accion="Al continuar con Google" />
 
         {/* Divider */}
         <div

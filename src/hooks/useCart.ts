@@ -268,7 +268,8 @@ export function useCart({
 
   // ── Envío ──
   // Guarda el pedido en la base. NUNCA lanza ni rechaza: un fallo aquí no puede
-  // impedir que se abra WhatsApp.
+  // impedir que se abra WhatsApp. La nota NO se guarda (CIERRE 8): es texto libre
+  // del comensal (nombre, dirección, teléfono) y va solo en el mensaje.
   async function registrarPedido(): Promise<void> {
     try {
       const { error } = await createClient().from('pedidos_whatsapp').insert({
@@ -277,7 +278,6 @@ export function useCart({
         mesa: qrMesa || null,
         fecha: fechaColombia(),
         total: totalPedido,
-        nota: nota || null,
         session_id: getSessionId(),
         productos: itemsPedido.map(i => ({
           nombre: i.variante ? `${i.plato.nombre} (${i.variante.nombre})` : i.plato.nombre,

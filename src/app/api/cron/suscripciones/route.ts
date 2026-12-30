@@ -24,6 +24,7 @@ import { clasificarPost, MOTIVO_SIN_TX_ID } from '@/lib/pagos/cobroEstado'
 import { fallarCobroAutomatico } from '@/lib/pagos/cobroFallido'
 import { conciliarCobros, type ResumenConciliacion } from '@/lib/pagos/conciliarCobros'
 import type { FilaRevision } from '@/lib/pagos/conciliacion'
+import { completarBorrado } from '@/lib/cuenta/completarBorrado'
 import type { Plan } from '@/types'
 
 // F4.b-2: EJECUTOR del ciclo de vida de la suscripcion. Lo invoca Vercel Cron
@@ -72,6 +73,11 @@ import type { Plan } from '@/types'
 // DURACION_CRON_MS de lib/pagos/presupuestoCron: un test lo vigila.
 export const maxDuration = 300
 
+// Borrados de cuenta a medias por corrida, y hasta que punto de la corrida se
+// empieza uno (CIERRE 8).
+const MAX_BORRADOS = 20
+const LIMITE_BORRADOS_MS = 240_000
+
 // Se responde 200 con resumen aun con fallos parciales (Vercel no reintenta: un
 // 500 solo pierde el trabajo que si salio). 500 se reserva para "no se pudo ni
 // arrancar" (sin secreto, o el reloj COT no produjo una fecha usable).
@@ -87,6 +93,10 @@ interface Resumen {
   cobrosAplazados: number
   fallidos: number
   correosFallidos: number
+  /** Cuentas eliminadas a medias que esta corrida termino (CIERRE 8). */
+  borradosTerminados: number
+  /** Filas vencidas del archivo de cuentas que se borraron (CIERRE 8). */
+  archivoPurgado: number
   conciliacion: ResumenConciliacion | null
 }
 
@@ -134,6 +144,8 @@ export async function GET(request: Request) {
     cobrosAplazados: 0,
     fallidos: 0,
     correosFallidos: 0,
+    borradosTerminados: 0,
+    archivoPurgado: 0,
     conciliacion: null,
   }
   // Filas que entraron a REVISION en ESTA corrida (conciliacion y barrido C):
@@ -740,6 +752,59 @@ export async function GET(request: Request) {
   // UN correo por corrida al admin con todo lo que entro a REVISION. Nunca lanza.
   const alerta = await enviarAlertaRevision(alertas, 'cron/suscripciones')
   if (alerta === 'fallo' || alerta === 'sin_destino') resumen.correosFallidos++
+
+  // ── Cuentas eliminadas (CIERRE 8) ── AL FINAL ──
+  // Despues de los cobros y de la alerta: si la corrida se queda sin tiempo aqui,
+  // no se pierde nada que mueva plata y manana sigue.
+  try {
+    await terminarBorrados()
+  } catch {
+    console.error('[cron/suscripciones] el barrido de cuentas eliminadas lanzo')
+    resumen.fallidos++
+  }
+
+  async function terminarBorrados() {
+    // 1. Borrados a medias: el restaurante ya no existe pero quedaron fotos o el
+    // usuario, y el dueno no volvio a intentar. La hora de espera evita pisarse
+    // con una ruta que todavia este corriendo.
+    const haceUnaHora = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const { data: pendientes, error: errPendientes } = await admin
+      .from('archivo_cuentas')
+      .select('usuario_id')
+      .eq('tipo', 'cuenta')
+      .is('terminado_en', null)
+      .lt('archivado_en', haceUnaHora)
+      .order('archivado_en')
+      .limit(MAX_BORRADOS)
+    if (errPendientes) {
+      console.error('[cron/suscripciones] lectura de borrados pendientes fallo:', errPendientes.message)
+      resumen.fallidos++
+    }
+    for (const usuarioId of new Set((pendientes ?? []).map((p) => p.usuario_id as string))) {
+      if (Date.now() - inicioCorrida > LIMITE_BORRADOS_MS) break
+      const r = await completarBorrado(admin, usuarioId, 'cron/suscripciones')
+      if (r === 'incompleto') resumen.fallidos++
+      else resumen.borradosTerminados++
+    }
+
+    // 2. Archivo vencido (10 anos o 30 dias). Una 'cuenta' sin terminar NO se
+    // purga: sin esa fila nadie sabria que faltan fotos por borrar.
+    const { data: purgadas, error: errPurga } = await admin
+      .from('archivo_cuentas')
+      .delete()
+      .lt('conservar_hasta', hoy)
+      .or('tipo.neq.cuenta,terminado_en.not.is.null')
+      .select('id')
+    if (errPurga) {
+      console.error('[cron/suscripciones] purga del archivo fallo:', errPurga.message)
+      resumen.fallidos++
+    } else {
+      resumen.archivoPurgado = purgadas?.length ?? 0
+    }
+    console.info(
+      `[cron/suscripciones] borradosTerminados=${resumen.borradosTerminados} archivoPurgado=${resumen.archivoPurgado}`
+    )
+  }
 
   return NextResponse.json({ ok: true, ...resumen, cobroAutomaticoHabilitado: cobroHabilitado }, { status: 200 })
 }

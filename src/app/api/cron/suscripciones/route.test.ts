@@ -122,6 +122,70 @@ describe('tiempo de la corrida', () => {
   })
 })
 
+describe('cuentas eliminadas (CIERRE 8)', () => {
+  const VIEJO = '11111111-1111-4111-8111-111111111111'
+  /** Un archivo con `pendientes` borrados a medias y `vencidas` filas por purgar. */
+  function montarArchivo(p: { pendientes?: string[]; vencidas?: number; errorFotos?: boolean; nuevo?: boolean }) {
+    const deleteUser = vi.fn(async () => ({ data: null, error: null }))
+    const list = async () => (p.errorFotos ? { data: null, error: { message: 'red' } } : { data: [], error: null })
+    const { cliente, ops } = fakeSupabase(
+      (op: Op) => {
+        if (op.tabla === 'restaurantes') {
+          return { data: op.filtros.some((f) => f.startsWith('eq:usuario_id')) ? (p.nuevo ? { id: 'nuevo' } : null) : [], error: null }
+        }
+        if (op.tabla !== 'archivo_cuentas') return { data: [], error: null }
+        if (op.tipo === 'delete') return { data: Array.from({ length: p.vencidas ?? 0 }, () => ({ id: 'x' })), error: null }
+        if (op.tipo === 'update') return { data: null, error: null }
+        if (op.filtros.some((f) => f.startsWith('lt:archivado_en'))) {
+          return { data: (p.pendientes ?? []).map((usuario_id) => ({ usuario_id })), error: null }
+        }
+        return { data: [{ restaurante_id: VIEJO }], error: null }
+      },
+      undefined,
+      { deleteUser, storage: { from: () => ({ list }) } }
+    )
+    vi.mocked(createAdminClient).mockReturnValue(cliente)
+    const marcas = () => ops.filter((o) => o.tabla === 'archivo_cuentas' && o.tipo === 'update')
+    return { ops, deleteUser, marcas }
+  }
+
+  it('termina lo que lleva mas de una hora a medias', async () => {
+    const m = montarArchivo({ pendientes: ['u1'] })
+    expect(await correr()).toMatchObject({ borradosTerminados: 1, fallidos: 0 })
+    expect(m.ops.some((o) => o.filtros.includes('lt:archivado_en|2026-12-29T04:00:00.000Z'))).toBe(true)
+    expect(m.deleteUser).toHaveBeenCalledWith('u1')
+    expect(m.marcas()).toHaveLength(1)
+  })
+  it('con un restaurante nuevo: conserva el usuario y marca', async () => {
+    const m = montarArchivo({ pendientes: ['u1'], nuevo: true })
+    expect((await correr()).borradosTerminados).toBe(1)
+    expect(m.deleteUser).not.toHaveBeenCalled()
+    expect(m.marcas()).toHaveLength(1)
+  })
+  it('si fallan las fotos: cuenta como fallo y queda para manana', async () => {
+    const m = montarArchivo({ pendientes: ['u1'], errorFotos: true })
+    expect(await correr()).toMatchObject({ borradosTerminados: 0, fallidos: 1 })
+    expect(m.deleteUser).not.toHaveBeenCalled()
+    expect(m.marcas()).toEqual([])
+  })
+  it('purga solo lo vencido, y nunca una cuenta sin terminar', async () => {
+    const m = montarArchivo({ vencidas: 3 })
+    expect((await correr()).archivoPurgado).toBe(3)
+    const borrados = m.ops.filter((o) => o.tipo === 'delete')
+    expect(borrados).toHaveLength(1)
+    expect(borrados[0]).toMatchObject({
+      tabla: 'archivo_cuentas',
+      filtros: ['lt:conservar_hasta|2026-12-29', 'or:tipo.neq.cuenta,terminado_en.not.is.null'],
+    })
+  })
+  it('sin tiempo: no empieza ninguno', async () => {
+    conciliacionTarda(250_000)
+    const m = montarArchivo({ pendientes: ['u1'] })
+    expect((await correr()).borradosTerminados).toBe(0)
+    expect(m.deleteUser).not.toHaveBeenCalled()
+  })
+})
+
 describe('no se cobra con credenciales mezcladas o el freno puesto', () => {
   it.each([
     ['WOMPI_INTEGRITY_SECRET', 'prod_integrity_c'],

@@ -1,12 +1,255 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { CONTACTO_EMAIL } from '@/lib/contacto'
+
+// Al cambiar el texto, cambiar tambien esta fecha y, en una migracion nueva, el
+// default de restaurantes.terminos_version (CIERRE 8): tienen que coincidir.
+const ULTIMA_ACTUALIZACION = '30 de diciembre de 2026'
+
+/** Un string es un párrafo; un arreglo, una lista. */
+type Seccion = { titulo: string; bloques: (string | string[])[] }
+
+const TERMINOS: Seccion[] = [
+  {
+    titulo: '1. Quién presta el servicio',
+    bloques: [
+      `MenuApp es un servicio de Julián David Muñoz Ortega, persona natural, con domicilio en Popayán, Cauca, Colombia. Nos puedes escribir a ${CONTACTO_EMAIL}. Si necesitas el NIT, la dirección de notificaciones o el teléfono, pídelos a ese correo.`,
+    ],
+  },
+  {
+    titulo: '2. Aceptación',
+    bloques: [
+      'Al crear una cuenta aceptas estos términos y la política de privacidad. Si no estás de acuerdo, no crees la cuenta. Debes ser mayor de 18 años y tener autorización para representar al negocio que registras.',
+    ],
+  },
+  {
+    titulo: '3. Qué hace MenuApp',
+    bloques: [
+      'Con MenuApp un negocio crea su menú digital y lo comparte con un código QR o un enlace. Sus clientes ven el menú, arman un pedido y lo envían por WhatsApp o se lo muestran al mesero. MenuApp no recibe el pago de esos pedidos, no los prepara ni los entrega: eso es entre el negocio y su cliente.',
+    ],
+  },
+  {
+    titulo: '4. Tu cuenta',
+    bloques: [
+      'Cuida tu contraseña. Eres responsable de lo que se haga con tu cuenta. Si crees que alguien más la usó, escríbenos de inmediato.',
+    ],
+  },
+  {
+    titulo: '5. Planes y precios',
+    bloques: [
+      'Hay un plan Gratis y dos planes de pago, Básico y Pro, que puedes pagar por mes o por año. El precio que ves antes de pagar es el total, en pesos colombianos. Los pagos los procesa Wompi. No hay permanencia mínima: pagas un periodo y decides si sigues. Si cambiamos un precio, aplica desde tu siguiente pago, nunca al periodo que ya pagaste.',
+    ],
+  },
+  {
+    titulo: '6. Renovación',
+    bloques: [
+      'Tu plan no se renueva solo, a menos que tú lo pidas. La renovación automática es opcional: solo funciona si está disponible, guardas un método de pago y la activas. En ese caso cobramos hasta 3 días antes del vencimiento, y puedes apagarla cuando quieras en Suscripción. Si un cobro automático falla, no lo repetimos para ese periodo.',
+    ],
+  },
+  {
+    titulo: '7. Cambios de plan, cancelación y vencimiento',
+    bloques: [
+      [
+        'Si subes de plan, el tiempo que no usaste se convierte en días adicionales del plan nuevo.',
+        'Si quieres pasar a un plan de pago menor, puedes hacerlo cuando termine el periodo que pagaste.',
+        'Si cancelas, conservas tu plan hasta la fecha que ya pagaste.',
+        'Cuando un plan vence, tu cuenta pasa al plan Gratis. No borramos tu contenido, pero tus fotos dejan de mostrarse y pueden aplicarse los demás límites de ese plan.',
+      ],
+    ],
+  },
+  {
+    titulo: '8. Devoluciones',
+    bloques: [
+      `Si es tu primer pago en MenuApp, puedes pedir la devolución completa dentro de los 5 días hábiles siguientes, sin explicar el motivo. Escríbenos a ${CONTACTO_EMAIL} desde el correo de tu cuenta. Devolvemos el dinero en máximo 15 días calendario, por el mismo medio de pago o por otro que acordemos, y tu cuenta vuelve al plan Gratis.`,
+      'Después de ese plazo, y en las renovaciones, no devolvemos periodos parciales. Un cobro hecho por error siempre se devuelve. Nada de esto limita los derechos que te da la ley, como el retracto y la reversión del pago.',
+    ],
+  },
+  {
+    titulo: '9. Tu contenido',
+    bloques: [
+      'Los textos, precios y fotos que publicas son tuyos. Nos das permiso para mostrarlos en tu menú mientras tengas la cuenta. Eres responsable de que la información sea cierta, de mantener los precios al día, de tener derecho a usar las fotos y de informar a tus clientes sobre alérgenos y otros riesgos de tus productos.',
+    ],
+  },
+  {
+    titulo: '10. Uso permitido',
+    bloques: [
+      'No uses MenuApp para publicar contenido ilegal, engañoso u ofensivo, para vulnerar derechos de otras personas, ni para entrar a cuentas ajenas o afectar el servicio. Si ocurre, podemos suspender la cuenta. Te avisaremos por correo y podrás responder, salvo que haya que actuar de urgencia.',
+    ],
+  },
+  {
+    titulo: '11. Propiedad de MenuApp',
+    bloques: ['La marca, el diseño y el código de MenuApp son de su autor y están protegidos por la ley.'],
+  },
+  {
+    titulo: '12. Disponibilidad y responsabilidad',
+    bloques: [
+      'Trabajamos para que MenuApp funcione bien, pero puede tener fallas o interrupciones, propias o de nuestros proveedores. Guarda una copia de lo que sea importante para ti. No respondemos por los pedidos, productos, precios o pagos entre el negocio y sus clientes. En la medida en que la ley lo permita, nuestra responsabilidad por daños se limita a lo que pagaste en los últimos 12 meses. Esto no limita los derechos que la ley te da como consumidor.',
+    ],
+  },
+  {
+    titulo: '13. Eliminar tu cuenta',
+    bloques: [
+      'Puedes eliminar tu cuenta en Configuración. Es inmediato y no se puede deshacer: se borran tu menú, tus fotos, tus estadísticas y tu acceso, y tus códigos QR dejan de funcionar. Pierdes los días pagados que te queden. Si tienes derecho a una devolución, pídela antes. No se puede eliminar la cuenta mientras haya un cobro automático en proceso. Si acabas de pagar, espera la confirmación antes de eliminarla. Solo guardamos los registros que explica la política de privacidad.',
+      'Cancelar el plan es distinto: se hace en Suscripción y conserva tu cuenta.',
+    ],
+  },
+  {
+    titulo: '14. Cambios a estos términos',
+    bloques: [
+      'Si cambiamos algo importante, te avisaremos por correo antes de que empiece a aplicar. Si no estás de acuerdo, puedes eliminar tu cuenta.',
+    ],
+  },
+  {
+    titulo: '15. Ley aplicable',
+    bloques: [
+      'Estos términos se rigen por las leyes de Colombia. Primero intentaremos resolver contigo cualquier problema. Si no llegamos a un acuerdo, decidirán los jueces de Popayán, salvo que la ley te permita acudir a otros. También puedes acudir a la Superintendencia de Industria y Comercio: www.sic.gov.co.',
+    ],
+  },
+  {
+    titulo: '16. Contacto',
+    bloques: [`Escríbenos a ${CONTACTO_EMAIL}.`],
+  },
+]
+
+const PRIVACIDAD: Seccion[] = [
+  {
+    titulo: '1. Quién responde por tus datos',
+    bloques: [
+      `Julián David Muñoz Ortega, persona natural, con domicilio en Popayán, Cauca, Colombia, es el responsable de los datos personales que se tratan en MenuApp. Las consultas y los reclamos se atienden en ${CONTACTO_EMAIL}.`,
+    ],
+  },
+  {
+    titulo: '2. Datos de quien registra un negocio',
+    bloques: [
+      [
+        'Cuenta: tu correo y tu contraseña, que se guarda protegida y no podemos ver. Si entras con Google, los datos básicos de esa cuenta.',
+        'Negocio: nombre, tipo, ciudad, WhatsApp, dirección, descripción, logo, fotos, menú y horarios.',
+        'Pagos: plan, valor, fecha, medio de pago y referencia. No guardamos el número de tu tarjeta. Si guardas un Nequi, conservamos solo una parte del número.',
+        'Autorizaciones de pago: qué aceptaste, cuándo, desde qué dirección IP y con qué navegador.',
+      ],
+    ],
+  },
+  {
+    titulo: '3. Datos de quienes ven un menú',
+    bloques: [
+      'No pedimos nombre, teléfono ni registro. Guardamos la fecha de la visita, si entraron por QR o por enlace, la mesa, los platos que abrieron y un número aleatorio que dura mientras la pestaña está abierta.',
+      'De los pedidos enviados por WhatsApp guardamos la fecha, los productos, el total, si entraron por QR o por enlace y ese mismo número aleatorio. Los pedidos que se muestran al mesero no se guardan. La nota del pedido tampoco: va solo en el mensaje de WhatsApp. De las calificaciones guardamos las estrellas, las etiquetas y el comentario, que se pueden ver en el menú. No escribas datos personales en un comentario.',
+      'Cuando envías un pedido por WhatsApp, el negocio recibe tu número y tu mensaje, y es quien responde por esos datos.',
+    ],
+  },
+  {
+    titulo: '4. Qué es público',
+    bloques: [
+      'La información del negocio, el plan que tiene, su menú, sus fotos y sus calificaciones son públicos. Tu correo, tus facturas y tu método de pago no lo son.',
+    ],
+  },
+  {
+    titulo: '5. Para qué usamos los datos',
+    bloques: [
+      'Para crear tu cuenta, mostrar tu menú, procesar tus pagos, enviarte correos del servicio, mostrarte estadísticas, darte soporte, prevenir fraudes y cumplir la ley. No vendemos tus datos ni los usamos para publicidad.',
+    ],
+  },
+  {
+    titulo: '6. Con quién los compartimos',
+    bloques: [
+      'Solo con los proveedores que hacen funcionar MenuApp:',
+      [
+        'Supabase: base de datos, acceso y fotos.',
+        'Vercel: alojamiento de la aplicación.',
+        'Wompi: pagos. Recibe tu correo y los datos de tu medio de pago.',
+        'Resend: envío de correos.',
+        'Zoho: nuestro correo de contacto.',
+        'Google: inicio de sesión con Google y tipos de letra. Por los tipos de letra, recibe la dirección IP de quien abre una página.',
+      ],
+      'Algunos guardan datos fuera de Colombia, por ejemplo en Estados Unidos. También entregamos datos cuando una autoridad lo exige conforme a la ley.',
+    ],
+  },
+  {
+    titulo: '7. Tu autorización',
+    bloques: [
+      'Al crear tu cuenta, después de ver el aviso con los enlaces a estos textos, autorizas este tratamiento, incluido el de proveedores fuera de Colombia. Guardamos la fecha y la versión que aceptaste, y puedes pedirnos esa prueba.',
+    ],
+  },
+  {
+    titulo: '8. Tus derechos',
+    bloques: [
+      `Puedes conocer, actualizar y corregir tus datos, saber cómo los usamos, pedir prueba de tu autorización, revocarla y pedir que los eliminemos. Escríbenos a ${CONTACTO_EMAIL} desde el correo de tu cuenta y cuéntanos qué necesitas. Es gratis.`,
+      'Respondemos las consultas en máximo 10 días hábiles y los reclamos en máximo 15 días hábiles. Si necesitamos más tiempo, te diremos por qué y cuándo tendrás respuesta. Si no quedas conforme, puedes acudir a la Superintendencia de Industria y Comercio: www.sic.gov.co.',
+    ],
+  },
+  {
+    titulo: '9. Cuánto tiempo los guardamos',
+    bloques: [
+      'Mientras tengas la cuenta. Si la eliminas, borramos tu negocio, tu menú, tus fotos, los pedidos, las estadísticas y tu acceso. Normalmente es inmediato y, si algo queda a medias, lo terminamos en los días siguientes.',
+      'Si hiciste pagos o guardaste un método de pago, conservamos por 10 años un registro privado con tu correo, el nombre del negocio, el plan, las facturas, las autorizaciones con su dirección IP y navegador, y los datos parciales del medio de pago. Sirve para cumplir obligaciones contables y responder reclamos. Si nunca pagaste ni guardaste un método de pago, conservamos un registro mínimo de la cuenta por 30 días.',
+      'Los correos ya enviados, los registros técnicos y los datos que tenga Wompi siguen los plazos de cada proveedor.',
+    ],
+  },
+  {
+    titulo: '10. Seguridad',
+    bloques: [
+      'Usamos conexiones cifradas y permisos que impiden que un negocio modifique los datos de otro. Ningún sistema es infalible: si un incidente afecta tus datos, te avisaremos a ti y a la autoridad.',
+    ],
+  },
+  {
+    titulo: '11. Cookies',
+    bloques: [
+      'Usamos solo las necesarias para mantener tu sesión y el almacenamiento del navegador para que el menú y los pedidos funcionen. No usamos cookies de publicidad.',
+    ],
+  },
+  {
+    titulo: '12. Menores de edad',
+    bloques: ['Las cuentas son solo para mayores de 18 años.'],
+  },
+  {
+    titulo: '13. Cambios a esta política',
+    bloques: ['Si cambiamos algo importante, te avisaremos por correo antes de que empiece a aplicar.'],
+  },
+  {
+    titulo: '14. Contacto',
+    bloques: [`Escríbenos a ${CONTACTO_EMAIL}.`],
+  },
+]
+
+function TextoLegal({ titulo, secciones }: { titulo: string; secciones: Seccion[] }) {
+  return (
+    <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.8 }}>
+      <div style={{ fontSize: '16px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '12px' }}>{titulo}</div>
+      <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginBottom: '16px' }}>Última actualización: {ULTIMA_ACTUALIZACION}</div>
+
+      {secciones.map((s) => (
+        <div key={s.titulo}>
+          <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>{s.titulo}</div>
+          {s.bloques.map((b, i) => {
+            const marginBottom = i === s.bloques.length - 1 ? '16px' : '8px'
+            return Array.isArray(b) ? (
+              <ul key={i} style={{ margin: `0 0 ${marginBottom}`, paddingLeft: '18px', listStyle: 'disc' }}>
+                {b.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            ) : (
+              <p key={i} style={{ marginBottom }}>{b}</p>
+            )
+          })}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 export default function LegalPage() {
   const router = useRouter()
   const [tab, setTab] = useState<'terminos' | 'privacidad'>('terminos')
+
+  // Enlace directo a una pestaña (?tab=privacidad), desde la frase de aceptación
+  // del registro. De window, como /suscripcion, para no exigir un Suspense.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'privacidad') setTab('privacidad')
+  }, [])
+
+  // Abierta en una pestaña nueva no hay a dónde volver.
+  const volver = () => (window.history.length > 1 ? router.back() : router.push('/'))
 
   return (
     <div style={{ background: 'var(--bg-primary)', minHeight: '100vh' }}>
@@ -14,7 +257,7 @@ export default function LegalPage() {
 
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
-          <span onClick={() => router.back()} style={{ fontSize: '18px', color: 'var(--text-secondary)', cursor: 'pointer' }}>←</span>
+          <span onClick={volver} style={{ fontSize: '18px', color: 'var(--text-secondary)', cursor: 'pointer' }}>←</span>
           <span style={{ fontSize: '18px', fontWeight: 500 }}>Legal</span>
         </div>
 
@@ -33,94 +276,9 @@ export default function LegalPage() {
           ))}
         </div>
 
-        {/* Términos y condiciones */}
-        {tab === 'terminos' && (
-          <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.8 }}>
-            <div style={{ fontSize: '16px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '12px' }}>Términos y condiciones de uso</div>
-            <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginBottom: '16px' }}>Última actualización: abril 2026</div>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>1. Aceptación de los términos</div>
-            <p style={{ marginBottom: '16px' }}>Al registrarte y usar MenuApp, aceptas estos términos y condiciones. Si no estás de acuerdo, no uses la plataforma. MenuApp es una plataforma de menús digitales con código QR para restaurantes y negocios de alimentos en Colombia.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>2. Descripción del servicio</div>
-            <p style={{ marginBottom: '16px' }}>MenuApp permite a los restaurantes crear menús digitales accesibles mediante códigos QR y enlaces web. Los comensales pueden ver el menú, armar pedidos y enviarlos por WhatsApp. La plataforma ofrece planes Gratis, Básico y Pro con diferentes funcionalidades.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>3. Registro y cuenta</div>
-            <p style={{ marginBottom: '16px' }}>Para usar MenuApp debes crear una cuenta con un correo electrónico válido. Eres responsable de mantener la confidencialidad de tu contraseña y de toda la actividad que ocurra bajo tu cuenta. Debes notificarnos inmediatamente si sospechas uso no autorizado.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>4. Planes y pagos</div>
-            <p style={{ marginBottom: '16px' }}>MenuApp ofrece un plan gratuito con funciones limitadas y planes de pago con funciones adicionales. Los pagos son mensuales y se procesan a través de pasarelas de pago autorizadas. Las suscripciones se renuevan automáticamente hasta que el usuario cancele. No se realizan reembolsos por periodos parciales.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>5. Uso aceptable</div>
-            <p style={{ marginBottom: '16px' }}>Te comprometes a usar MenuApp solo para fines legales relacionados con la operación de un negocio de alimentos. No puedes usar la plataforma para publicar contenido ilegal, ofensivo, engañoso o que infrinja derechos de terceros. Nos reservamos el derecho de suspender cuentas que violen estos términos.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>6. Contenido del usuario</div>
-            <p style={{ marginBottom: '16px' }}>Eres responsable del contenido que publicas en tu menú, incluyendo nombres de platos, descripciones, precios y fotografías. MenuApp no se hace responsable por la exactitud de los precios o la disponibilidad de los platos publicados por los restaurantes.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>7. Propiedad intelectual</div>
-            <p style={{ marginBottom: '16px' }}>MenuApp y todo su diseño, código, marca y contenido son propiedad de sus creadores y están protegidos por las leyes de derechos de autor de Colombia. El contenido que publiques en tu menú sigue siendo tuyo.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>8. Limitación de responsabilidad</div>
-            <p style={{ marginBottom: '16px' }}>MenuApp se proporciona "tal como está". No garantizamos disponibilidad ininterrumpida del servicio. No somos responsables de pérdidas de datos, interrupciones del servicio, ni de transacciones entre restaurantes y comensales. MenuApp no interviene en la relación comercial entre el restaurante y sus clientes.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>9. Cancelación</div>
-            <p style={{ marginBottom: '16px' }}>Puedes cancelar tu cuenta en cualquier momento desde la sección de Configuración. Al cancelar, perderás acceso a las funciones de pago pero tus datos se conservarán por 30 días. Después de ese periodo, se eliminarán permanentemente.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>10. Modificaciones</div>
-            <p style={{ marginBottom: '16px' }}>Nos reservamos el derecho de modificar estos términos en cualquier momento. Te notificaremos por correo electrónico sobre cambios significativos. El uso continuado de la plataforma después de los cambios constituye aceptación de los nuevos términos.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>11. Legislación aplicable</div>
-            <p style={{ marginBottom: '16px' }}>Estos términos se rigen por las leyes de la República de Colombia. Cualquier disputa se resolverá ante los tribunales competentes de la ciudad de Popayán, Cauca.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>12. Contacto</div>
-            <p style={{ marginBottom: '16px' }}>Para preguntas sobre estos términos, escríbenos a {CONTACTO_EMAIL}</p>
-          </div>
-        )}
-
-        {/* Política de privacidad */}
-        {tab === 'privacidad' && (
-          <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.8 }}>
-            <div style={{ fontSize: '16px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '12px' }}>Política de privacidad y tratamiento de datos</div>
-            <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginBottom: '16px' }}>Última actualización: abril 2026 · Conforme a la Ley 1581 de 2012</div>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>1. Responsable del tratamiento</div>
-            <p style={{ marginBottom: '16px' }}>MenuApp, con domicilio en Popayán, Cauca, Colombia, es responsable del tratamiento de los datos personales recolectados a través de la plataforma.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>2. Datos que recolectamos</div>
-            <p style={{ marginBottom: '8px' }}>De los restaurantes (usuarios registrados): correo electrónico, nombre del negocio, tipo de negocio, ciudad, número de WhatsApp, dirección (opcional), y datos de pago para suscripciones.</p>
-            <p style={{ marginBottom: '16px' }}>De los comensales (visitantes del menú): no recolectamos datos personales. Las calificaciones son anónimas. Los pedidos por WhatsApp se envían directamente al restaurante sin pasar por nuestros servidores.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>3. Finalidad del tratamiento</div>
-            <p style={{ marginBottom: '16px' }}>Usamos tus datos para: crear y mantener tu cuenta, generar tu menú digital y código QR, procesar pagos de suscripciones, enviarte notificaciones sobre tu cuenta y el servicio, mejorar la plataforma con datos agregados y anónimos.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>4. Autorización</div>
-            <p style={{ marginBottom: '16px' }}>Al registrarte en MenuApp, autorizas el tratamiento de tus datos personales conforme a esta política. Esta autorización es libre, previa, expresa e informada, según lo establece la Ley 1581 de 2012.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>5. Derechos del titular</div>
-            <p style={{ marginBottom: '16px' }}>Como titular de tus datos, tienes derecho a: conocer, actualizar y rectificar tus datos personales, solicitar prueba de la autorización otorgada, ser informado sobre el uso de tus datos, revocar la autorización y solicitar la eliminación de tus datos, y presentar quejas ante la Superintendencia de Industria y Comercio (SIC).</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>6. Almacenamiento y seguridad</div>
-            <p style={{ marginBottom: '16px' }}>Tus datos se almacenan en servidores seguros de Supabase con cifrado en tránsito y en reposo. Implementamos políticas de seguridad a nivel de fila (RLS) para que cada restaurante solo pueda acceder a sus propios datos. Las contraseñas se almacenan con hash bcrypt y nunca en texto plano.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>7. Compartición de datos</div>
-            <p style={{ marginBottom: '16px' }}>No vendemos, alquilamos ni compartimos tus datos personales con terceros, excepto con procesadores de pago autorizados para gestionar tus suscripciones, y cuando sea requerido por autoridades colombianas competentes.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>8. Cookies y analítica</div>
-            <p style={{ marginBottom: '16px' }}>MenuApp utiliza cookies técnicas necesarias para el funcionamiento de la plataforma. No utilizamos cookies de seguimiento publicitario. Podemos recopilar datos anónimos de uso para mejorar el servicio.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>9. Retención de datos</div>
-            <p style={{ marginBottom: '16px' }}>Conservamos tus datos mientras mantengas tu cuenta activa. Si cancelas tu cuenta, conservaremos tus datos por 30 días en caso de que desees reactivarla. Después de ese periodo, tus datos serán eliminados permanentemente.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>10. Menores de edad</div>
-            <p style={{ marginBottom: '16px' }}>MenuApp no está dirigido a menores de 18 años. No recolectamos deliberadamente datos de menores. Si descubrimos que hemos recolectado datos de un menor, los eliminaremos inmediatamente.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>11. Cambios a esta política</div>
-            <p style={{ marginBottom: '16px' }}>Podemos actualizar esta política periódicamente. Te notificaremos por correo electrónico sobre cambios significativos. La fecha de última actualización se indica al inicio de este documento.</p>
-
-            <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)', marginBottom: '8px' }}>12. Contacto y quejas</div>
-            <p style={{ marginBottom: '16px' }}>Para ejercer tus derechos como titular de datos o presentar quejas relacionadas con el tratamiento de tus datos personales, escríbenos a: {CONTACTO_EMAIL}. También puedes presentar quejas ante la Superintendencia de Industria y Comercio (SIC) en www.sic.gov.co.</p>
-          </div>
-        )}
+        {tab === 'terminos'
+          ? <TextoLegal titulo="Términos y condiciones de uso" secciones={TERMINOS} />
+          : <TextoLegal titulo="Política de privacidad y tratamiento de datos" secciones={PRIVACIDAD} />}
 
       </div>
     </div>

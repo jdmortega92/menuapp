@@ -54,6 +54,11 @@ export default function OnboardingChecklist({ status }: OnboardingChecklistProps
 
   return (
     <>
+      {/* Espacio al final de la página (el layout monta el widget después de ella)
+          para que lo último se pueda subir por encima. Colapsado, el widget llega a
+          ~146px del borde; la página que menos padding inferior trae tiene 40px. */}
+      <div aria-hidden="true" style={{ height: '120px' }} />
+
       {/* Backdrop sutil cuando está expandido (solo mobile) */}
       {expandido && (
         <div

@@ -177,6 +177,9 @@ export default function TimePicker({ value, onChange, disabled, placeholder }: T
   const dropdown = abierto && !disabled && posicion && (
     <div
       ref={dropdownRef}
+      // El portal cuelga de body, fuera de ZonaTraduccion.
+      translate="no"
+      className="notranslate"
       style={{
         position: 'fixed',
         top: `${posicion.top}px`,

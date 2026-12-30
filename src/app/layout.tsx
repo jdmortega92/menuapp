@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import './globals.css'
 import OnboardingProvider from '@/components/OnboardingProvider'
+import ZonaTraduccion from '@/components/ZonaTraduccion'
 import { formatoPrecio } from '@/lib/precio'
 import { PLANES } from '@/lib/planes'
 
@@ -17,8 +18,10 @@ export default function RootLayout({
   return (
     <html lang="es">
       <body>
-        {children}
-        <OnboardingProvider />
+        <ZonaTraduccion>
+          {children}
+          <OnboardingProvider />
+        </ZonaTraduccion>
       </body>
     </html>
   )

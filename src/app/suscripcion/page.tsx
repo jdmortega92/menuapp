@@ -10,6 +10,7 @@ import { estadoRenovacion, type EstadoRenovacion } from '@/lib/renovacion'
 import { textoErrorConfirmacion } from '@/lib/retornoPago'
 import ConfirmarEliminar from '@/components/menu-admin/ConfirmarEliminar'
 import Modal from '@/components/ui/Modal'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { useFuentePago } from '@/hooks/data/useFuentePago'
@@ -995,8 +996,13 @@ export default function SuscripcionPage() {
                 {fechaLargaColombia(hoja.proximoCobro)}.
               </div>
             )}
-            <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginBottom: '16px', lineHeight: 1.45 }}>
+            <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginBottom: '8px', lineHeight: 1.45 }}>
               Calculado para hoy. Si el pago se confirma otro día, la fecha se ajusta.
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginBottom: '16px', lineHeight: 1.45 }}>
+              Al pagar aceptas los{' '}
+              <Link href="/legal?tab=terminos" target="_blank" rel="noopener" style={{ color: 'var(--color-info)', textDecoration: 'none' }}>términos</Link>.
+              {' '}Si es tu primer pago, puedes pedir la devolución en los 5 días hábiles siguientes.
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
               <Boton variante="primario" onClick={confirmarHoja} style={{ flex: 1 }}>

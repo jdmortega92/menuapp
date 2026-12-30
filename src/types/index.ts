@@ -60,6 +60,9 @@ export interface Restaurante {
   tema_fondo?: string | null
   /** Color de tarjetas opcional ('#RRGGBB'); solo con tema_fondo. Null = derivado. */
   tema_superficie?: string | null
+  /** Que texto de /legal acepto al registrarse (CIERRE 8). La pone el default de la
+   *  base; null = cuenta anterior al registro de versiones. */
+  terminos_version?: string | null
   created_at: string
   periodo_plan?: string
   codigo_referido?: string
@@ -252,7 +255,8 @@ export interface PedidoWhatsapp {
   restaurante_id: string
   productos: ProductoPedido[]
   total: number
-  nota?: string
+  /** Ya no se escribe (CIERRE 8): la nota va solo en el mensaje de WhatsApp. */
+  nota?: string | null
   fecha: string
   created_at: string
 }

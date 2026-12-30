@@ -4,20 +4,8 @@ import { usePathname } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { useOnboardingStatus } from '@/hooks/useOnboardingStatus'
 import OnboardingChecklist from '@/components/OnboardingChecklist'
-
-/**
- * Rutas privadas donde el widget de onboarding debe aparecer.
- * Se muestra solo en estas rutas, no en las públicas (login, registro, menú público).
- */
-const RUTAS_PRIVADAS = [
-  '/dashboard',
-  '/menu',
-  '/qr',
-  '/config',
-  '/suscripcion',
-  '/referidos',
-  '/facturas',
-]
+import { useBorradoEnPantalla } from '@/lib/cuenta/borradoEnPantalla'
+import { esRutaDe, RUTAS_DUENO } from '@/lib/rutas'
 
 /**
  * Provider del widget de onboarding.
@@ -33,27 +21,16 @@ const RUTAS_PRIVADAS = [
  * No renderiza nada si:
  * - El usuario no está autenticado (no hay restaurante)
  * - La ruta actual no es privada (login, registro, menú público)
+ * - Hay un borrado de cuenta en curso o terminado en pantalla
  */
 export default function OnboardingProvider() {
   const pathname = usePathname()
   const { restaurante: rest } = useAuth()
   const onboardingStatus = useOnboardingStatus(rest)
+  const borrando = useBorradoEnPantalla()
 
-  
+  if (!rest || borrando) return null
+  if (!esRutaDe(pathname, RUTAS_DUENO)) return null
 
-  // Solo mostrar en rutas privadas
-  const esRutaPrivada = RUTAS_PRIVADAS.some(ruta => pathname?.startsWith(ruta))
-  if (!esRutaPrivada) {
-   
-    return null
-  }
-
-  // No mostrar si no hay restaurante autenticado
-  if (!rest) {
-    
-    return null
-  }
-
-  
   return <OnboardingChecklist status={onboardingStatus} />
 }

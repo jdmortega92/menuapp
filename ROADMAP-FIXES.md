@@ -498,6 +498,35 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 
 ## Items
 
+### CIERRE 8 - Eliminar la cuenta de verdad y textos legales - EN CURSO
+- **Estado**: codigo y texto de /legal listos el 2026-12-30. Julian probo las dos migraciones y sus probes en un Postgres vacio: todo pasa. Falta correrlas en produccion, el deploy y el smoke.
+- **ORDEN DE DESPLIEGUE**: 20261230000000 ANTES del deploy; 20261230000001 DESPUES.
+- **Hecho**:
+  - POST /api/cuenta/eliminar reemplaza el borrado desde el navegador. Una funcion SQL archiva y borra en UNA transaccion; despues se borran las fotos y el usuario de Auth. Responde ok solo si todo termino, y se puede reintentar.
+  - Se niega con un cobro INICIADO o en REVISION (en REVISION muestra el correo de contacto).
+  - archivo_cuentas (solo service_role): facturas, consentimientos, metodo guardado y revocacion. 10 anos si hubo algo de eso; 30 dias si no.
+  - El cron termina los borrados a medias y purga el archivo vencido.
+  - Si el usuario ya tiene un restaurante NUEVO, se terminan las fotos viejas y la cuenta se conserva.
+  - /config dice que se pierde (con los dias pagados), que se conserva y que pasa con los QR.
+  - La frase de aceptacion sale en los tres caminos que crean un restaurante y cada enlace abre su pestana. Tambien junto a los botones de Google de /registro y /login, porque ese clic ya crea el usuario. terminos_version guarda que texto acepto cada cuenta.
+  - La nota del pedido ya no se guarda; sigue llegando a WhatsApp.
+  - La migracion 2 quita DELETE en restaurantes y toda escritura del navegador en las cuatro tablas de pagos.
+  - /legal tiene los terminos y la politica nuevos, escritos por Julian. Politica de devoluciones: primer pago, 5 dias habiles. La hoja de pago de /suscripcion y el aviso de eliminar la cuenta lo dicen. La devolucion se hace a mano: no hay codigo que la procese.
+  - El panel y las paginas de acceso no se traducen (lib/rutas): el traductor de Chrome reemplaza textos que React luego quita, y la pagina se cae. El menu publico SI se puede traducir.
+  - app/error.tsx y app/global-error.tsx: pantalla "Algo fallo en esta pagina" con Recargar.
+  - El widget "Completa tu menu" deja espacio al final de la pagina y se oculta durante un borrado de cuenta.
+- **Decision**: revierte la de F4.c-3 ("el derecho al borrado pesa mas que la retencion de evidencia"). El restaurante se borra, pero la evidencia minima de pagos y consentimientos queda en el archivo.
+- **REGLA: terminos_version tiene que coincidir con la fecha de /legal. Si el texto cambia, el default cambia en una migracion nueva.**
+- **Cierra**: BL.43, C-02.
+- **Pendiente**:
+  - BL.44 (correo de confirmacion) queda fuera a proposito.
+  - Cierre 12: borrar las cuentas de prueba, ahora con esta ruta.
+  - Los limites del plan Gratis (10 platos, 1 categoria) no se aplican en ningun lado. Cierre propio antes de abrir el registro.
+  - El plan, su vencimiento y la renovacion de cada restaurante son legibles por cualquiera (ID-3). Mismo cierre.
+  - MetodoPago.tsx:325 habla de renovacion con el interruptor apagado (5c). cambioPlan.ts:79 dice "proximo cobro" (cierre 10).
+  - Antes de cobrar de verdad: NIT, direccion de notificaciones y telefono en /legal.
+  - Menu publico traducido por el navegador: puede caerse o dejar cantidades y totales viejos (BandejaFlotante.tsx:35 y 54, PlatoDetalleModal.tsx:294-430, PlatoCard.tsx:85 y 102-184, PedidoModal.tsx:134-136, 172 y 199, slug/page.tsx:645). Arreglo: cada texto variable como un solo string dentro de su elemento.
+
 ### CIERRE 6b - Pagos blindados antes de cobrar de verdad - CLOSED
 - **Closed**: 2026-12-29. Migraciones 20261229000000 y 20261229000001 ya corridas en produccion.
 - **Hecho**:
@@ -776,7 +805,7 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 - **Garantias ESTRUCTURALES (no dependen de que el codigo se porte bien)**: uq_fuentes_pago_wompi_id impide que un reintento de enrolamiento duplique la fuente; uq_fuentes_pago_predeterminada (indice UNICO PARCIAL where predeterminada) hace IMPOSIBLE que un restaurante tenga dos fuentes cobrables — el cron nunca tendra que elegir.
 - **VOIDED es LOCAL, no espejo de Wompi**: el comentario de la columna estado lo dice explicitamente porque F4.c-2 probo que NO existe endpoint para revocar una fuente normal. VOIDED = "dejamos de cobrar"; la fuente sigue viva en Wompi y no hay forma de pedirle que la olvide.
 - **consentimientos_pago existe precisamente por eso**: si no podemos evidenciar que Wompi olvido la fuente, lo unico evidenciable es nuestra conducta. Bitacora APPEND-ONLY (trigger que bloquea UPDATE) con eventos OTORGADO/REVOCADO. Se guardan los PERMALINKS + file_hash + contract_id, NUNCA los JWT: son de un solo uso y expiran en 1 hora, guardados no prueban nada; el file_hash fija QUE texto acepto el usuario, porque el permalink apunta a un PDF que Wompi puede cambiar.
-- **Trigger solo BEFORE UPDATE, sin DELETE, a proposito**: bloquear DELETE romperia el borrado en cascada al eliminar una cuenta, y el derecho al borrado (Ley 1581) pesa mas que la retencion de evidencia. Nadie puede REESCRIBIR la historia de un consentimiento; borrarla con la cuenta si.
+- **Trigger solo BEFORE UPDATE, sin DELETE, a proposito**: bloquear DELETE romperia el borrado en cascada al eliminar una cuenta, y el derecho al borrado (Ley 1581) pesa mas que la retencion de evidencia. Nadie puede REESCRIBIR la historia de un consentimiento; borrarla con la cuenta si. **Revertido en CIERRE 8**: la cascada sigue, pero antes se copia la evidencia minima a archivo_cuentas.
 - **cobro_automatico NO se deriva de "tiene fuente guardada"**: guardar la tarjeta y autorizar que te cobren son dos decisiones distintas, y el usuario debe poder apagar la renovacion conservando el metodo (patron Netflix/Spotify).
 - **tipo admite los CUATRO almacenables** (CARD, NEQUI, DAVIPLATA, BANCOLOMBIA_TRANSFER) aunque solo se construya CARD y NEQUI: ensanchar un CHECK despues es una migracion que no hace falta pagar. OJO: el constraint fuentes_pago_display_coherente solo cubre CARD y NEQUI hoy — agregar DAVIPLATA o BANCOLOMBIA_TRANSFER exige tocarlo tambien.
 - **Tipos**: FuentePago, ConsentimientoPago, TipoFuentePago, EstadoFuentePago, EventoConsentimiento en src/types/index.ts, cada campo con su procedencia comentada. Commit 60deaf5 (junto con el rescate de F4.c-1).
@@ -1060,7 +1089,7 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 - **Acceptance criteria**: el registro captura y persiste el ?ref=; el webhook otorga el premio en la primera compra real del invitado sumando al plan_expira del referidor, idempotente y con las 5 decisiones de arriba resueltas; la lista de /referidos se puebla de verdad; y solo entonces se descomentan los dos call sites.
 - **Priority**: 🟡 (no hay bug activo mientras este desenlazado — la urgencia era la promesa visible, ya retirada; retomar cuando el crecimiento por referidos sea prioridad de negocio).
 
-### BL.43 🔴 eliminarCuenta no borra de verdad — cuenta fantasma revive — ABIERTO
+### BL.43 🔴 eliminarCuenta no borra de verdad — cuenta fantasma revive — RESUELTO EN CODIGO por CIERRE 8 (falta desplegar)
 - **Found**: 2026-07-26 (investigacion previa a idea de email de borrado). src/app/config/page.tsx:294-333 eliminarCuenta() borra 15 tablas del restaurante con el cliente del navegador pero NO borra el registro de auth.users (requiere admin.deleteUser con service role, inexistente hoy). Resultado: tras "eliminar la cuenta" el email SIGUE registrado y puede volver a loguearse, cayendo en una cuenta sin restaurante.
 - **Gaps adicionales**: (a) cero manejo de error — ninguno de los 15 delete() se inspecciona; un fallo a mitad deja datos huerfanos, sin rollback y sin aviso al usuario; (b) Supabase Storage intacto — logos y fotos subidas quedan huerfanas ocupando espacio.
 - **Acoplado a F4.a-2**: el arreglo correcto necesita lib/supabase-admin.ts (service role), que F4.a-2 introduce. Parchear antes seria trabajo tirado. ARREGLAR JUNTO A F4.a-2.

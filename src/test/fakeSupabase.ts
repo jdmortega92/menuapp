@@ -3,7 +3,7 @@
 
 export interface Op {
   tabla: string
-  tipo: 'select' | 'update' | 'insert'
+  tipo: 'select' | 'update' | 'insert' | 'delete'
   valores?: Record<string, unknown>
   filtros: string[]
 }
@@ -14,7 +14,13 @@ const usuario = { id: 'u1', email: 'dueno@example.com' }
 
 export function fakeSupabase(
   responder: (op: Op) => Respuesta | undefined,
-  getUserById: () => Promise<Respuesta> = async () => ({ data: { user: usuario }, error: null })
+  getUserById: () => Promise<Respuesta> = async () => ({ data: { user: usuario }, error: null }),
+  /** Reemplazos para lo que casi ningun test usa (CIERRE 8). */
+  extra: {
+    rpc?: (nombre: string, args: Record<string, unknown>) => Promise<Respuesta>
+    deleteUser?: (id: string) => Promise<Respuesta>
+    storage?: unknown
+  } = {}
 ) {
   const ops: Op[] = []
   const from = (tabla: string) => {
@@ -31,16 +37,18 @@ export function fakeSupabase(
     q.select = () => q
     q.update = (v: Record<string, unknown>) => { op.tipo = 'update'; op.valores = v; return q }
     q.insert = (v: Record<string, unknown>) => { op.tipo = 'insert'; op.valores = v; return q }
+    q.delete = () => { op.tipo = 'delete'; return q }
     q.maybeSingle = resolver
     q.then = (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => resolver().then(ok, ko)
     return q
   }
   const cliente = {
     from,
-    rpc: async () => ({ data: 'aplicado', error: null }),
+    rpc: extra.rpc ?? (async () => ({ data: 'aplicado', error: null })),
+    storage: extra.storage,
     auth: {
       getUser: async () => ({ data: { user: usuario }, error: null }),
-      admin: { getUserById },
+      admin: { getUserById, deleteUser: extra.deleteUser ?? (async () => ({ data: null, error: null })) },
     },
   }
   return { cliente: cliente as never, ops }

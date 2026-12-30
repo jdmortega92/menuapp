@@ -24,6 +24,8 @@ import { gradientHeader, tintPlaceholder } from '@/lib/brandTints'
 import { estiloMenuPublico } from '@/lib/estiloTema'
 import { choqueMarca, fondosDelTema, resolverTema } from '@/lib/temaPersonalizado'
 import SelectorColor from '@/components/ui/SelectorColor'
+import { ConfirmarEliminar, ResultadoEliminar } from '@/components/EliminarCuenta'
+import { pedirBorrado, type EstadoBorrado } from '@/lib/cuenta/pedirBorrado'
 
 export default function ConfigPage() {
   const router = useRouter()
@@ -84,8 +86,13 @@ export default function ConfigPage() {
   const [guardandoHorarios, setGuardandoHorarios] = useState(false)
   const [guardadoHorarios, setGuardadoHorarios] = useState(false)
   const [mostrarConfirmarEliminar, setMostrarConfirmarEliminar] = useState(false)
-  const [textoConfirmar, setTextoConfirmar] = useState('')
-  const [eliminando, setEliminando] = useState(false)
+  // Desde que se manda el pedido de borrado (CIERRE 8). Vive aquí porque a mitad de
+  // camino `rest` desaparece y el resto de la página ya no tiene qué mostrar.
+  const [borrado, setBorrado] = useState<{
+    restauranteId: string
+    estado: 'enviando' | Exclude<EstadoBorrado, { estado: 'rechazado' }>
+  } | null>(null)
+  const [rechazoBorrado, setRechazoBorrado] = useState<string | null>(null)
   const [mostrarCambiarPass, setMostrarCambiarPass] = useState(false)
   const [nuevaPassword, setNuevaPassword] = useState('')
   const [confirmarPassword, setConfirmarPassword] = useState('')
@@ -172,10 +179,11 @@ export default function ConfigPage() {
 
   // Proteger ruta
   useEffect(() => {
-    if (!cargandoAuth && !usuario) {
+    // Con un borrado en pantalla, el resultado se queda a la vista.
+    if (!cargandoAuth && !usuario && !borrado) {
       router.push('/login')
     }
-  }, [cargandoAuth, usuario, router])
+  }, [cargandoAuth, usuario, borrado, router])
 
   const [seccionActiva, setSeccionActiva] = useState<string | null>(null)
   // Enlace directo a una sección (?seccion=funciones|personalizacion), p.ej. desde
@@ -342,44 +350,27 @@ export default function ConfigPage() {
   }
 
   async function eliminarCuenta() {
-    if (textoConfirmar !== 'ELIMINAR' || !rest?.id) return
-    setEliminando(true)
-    const supabase = createClient()
-
-    // Eliminar datos relacionados en orden
-    await supabase.from('vistas_platos').delete().eq('restaurante_id', rest.id)
-    await supabase.from('visitas_menu').delete().eq('restaurante_id', rest.id)
-    await supabase.from('pedidos_whatsapp').delete().eq('restaurante_id', rest.id)
-    await supabase.from('calificaciones').delete().eq('restaurante_id', rest.id)
-    await supabase.from('horarios').delete().eq('restaurante_id', rest.id)
-    await supabase.from('plato_del_dia').delete().eq('restaurante_id', rest.id)
-    
-    // Eliminar combo_platos y promos_platos primero
-    const { data: combosData } = await supabase.from('combos').select('id').eq('restaurante_id', rest.id)
-    if (combosData) {
-      for (const c of combosData) {
-        await supabase.from('combo_platos').delete().eq('combo_id', c.id)
+    // En un reintento `rest` puede ya no existir: manda el id que se confirmó.
+    const restauranteId = borrado?.restauranteId ?? rest?.id
+    if (!restauranteId) return
+    setRechazoBorrado(null)
+    setBorrado({ restauranteId, estado: 'enviando' })
+    const r = await pedirBorrado(restauranteId)
+    if (r.estado === 'rechazado') {
+      setRechazoBorrado(r.mensaje)
+      setBorrado(null)
+      return
+    }
+    // El usuario ya no existe: 'local' solo limpia la sesión de este navegador.
+    if (r.estado === 'eliminada') {
+      try {
+        await createClient().auth.signOut({ scope: 'local' })
+      } catch (e) {
+        console.error('No se pudo limpiar la sesión:', e)
       }
     }
-    await supabase.from('combos').delete().eq('restaurante_id', rest.id)
-
-    const { data: promosData } = await supabase.from('promos').select('id').eq('restaurante_id', rest.id)
-    if (promosData) {
-      for (const p of promosData) {
-        await supabase.from('promo_platos').delete().eq('promo_id', p.id)
-      }
-    }
-    await supabase.from('promos').delete().eq('restaurante_id', rest.id)
-
-    await supabase.from('platos').delete().eq('restaurante_id', rest.id)
-    await supabase.from('categorias').delete().eq('restaurante_id', rest.id)
-    await supabase.from('config_restaurante').delete().eq('restaurante_id', rest.id)
-    await supabase.from('referidos').delete().eq('referidor_id', rest.id)
-    await supabase.from('restaurantes').delete().eq('id', rest.id)
-
-    // Cerrar sesión
-    await supabase.auth.signOut()
-    router.push('/login')
+    if (r.estado === 'conservada') mutateRestaurante().catch(console.error)
+    setBorrado({ restauranteId, estado: r })
   }
 
   async function guardarHorarios() {
@@ -485,6 +476,10 @@ export default function ConfigPage() {
     setGuardadoApariencia(true)
     setTimeout(() => setGuardadoApariencia(false), 2000)
   }
+  // Antes que cualquier otra pantalla: con el restaurante ya borrado, las de abajo
+  // se quedarían en "Cargando...".
+  if (borrado) return <ResultadoEliminar estado={borrado.estado} onReintentar={eliminarCuenta} />
+
   // errorRestaurante: sin rest.id las otras lecturas ni arrancan (CIERRE 6b).
   if (!cargandoAuth && usuario && (errorRestaurante || fallaConfig || fallaCyp)) {
     return (
@@ -1258,38 +1253,20 @@ export default function ConfigPage() {
               </div>
 
               {/* Eliminar cuenta */}
-              {!mostrarConfirmarEliminar ? (
+              {!mostrarConfirmarEliminar || !rest ? (
                 <div onClick={() => setMostrarConfirmarEliminar(true)} style={{
                   padding: '12px', background: 'var(--color-danger-light)', borderRadius: 'var(--radius-sm)',
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer',
                 }}>
                   <div>
                     <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-danger)' }}>Eliminar cuenta</div>
-                    <div style={{ fontSize: '11px', color: 'var(--color-danger)', opacity: 0.7, marginTop: '2px' }}>Se perderán todos tus datos</div>
+                    <div style={{ fontSize: '11px', color: 'var(--color-danger)', opacity: 0.7, marginTop: '2px' }}>Verás qué pierdes antes de confirmar</div>
                   </div>
                   <span style={{ fontSize: '12px', color: 'var(--color-danger)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>Eliminar <Icono icono={ArrowRight} size={12} /></span>
                 </div>
               ) : (
-                <div style={{ padding: '14px', background: 'var(--color-danger-light)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-danger)' }}>
-                  <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-danger)', marginBottom: '8px' }}>¿Estás seguro?</div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '12px', lineHeight: 1.5 }}>
-                    Esta acción eliminará permanentemente tu restaurante, todos tus platos, combos, promos, calificaciones, estadísticas y configuración. No se puede deshacer.
-                  </div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
-                    Escribe <strong>ELIMINAR</strong> para confirmar:
-                  </div>
-                  <input className="input" value={textoConfirmar} onChange={(e) => setTextoConfirmar(e.target.value)}
-                    placeholder="Escribe ELIMINAR" style={{ marginBottom: '10px' }} />
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <Boton variante="peligro" tamano="sm" onClick={eliminarCuenta}
-                      disabled={textoConfirmar !== 'ELIMINAR' || eliminando} style={{ flex: 1 }}>
-                      {eliminando ? 'Eliminando...' : 'Eliminar cuenta permanentemente'}
-                    </Boton>
-                    <Boton variante="secundario" tamano="sm" onClick={() => { setMostrarConfirmarEliminar(false); setTextoConfirmar('') }}>
-                      Cancelar
-                    </Boton>
-                  </div>
-                </div>
+                <ConfirmarEliminar rest={rest} rechazo={rechazoBorrado} onConfirmar={eliminarCuenta}
+                  onCancelar={() => { setMostrarConfirmarEliminar(false); setRechazoBorrado(null) }} />
               )}
             </div>
           )}
