@@ -5,17 +5,21 @@ import { Star } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import QtyControl from '@/components/menu-publico/QtyControl'
 import { makeCartKey } from '@/lib/cart'
-import { formatoPrecio } from '@/lib/precio'
+import { formatoPesos } from '@/lib/precio'
 import { textoSobre } from '@/lib/temaColor'
 
 // Tarjeta de plato del LISTADO regular (categorías). La tarjeta del resultado
 // de Sorpréndeme es deliberadamente más simple (sin pills de promo, sin
 // estrellas, sin Agotado, foto 48px con el mismo gate mostrarFotos) y queda
 // inline en la página — no se fuerza la unificación.
+// TRADUCTOR (CIERRE 8b, vale para todo menu-publico): el texto que cambia va como
+// UNA sola cadena e hijo único de su elemento; con textos hermanos, la página
+// traducida por Chrome se cae al actualizar.
 // Día tiene precedencia sobre promos en la tarjeta; las keys de día llevan
 // source 'dia' (precio congelado — contrato en lib/cart).
 export default function PlatoCard({
   plato,
+  cerrado = false,
   esEstePlatoElDia,
   platoDia,
   color,
@@ -28,6 +32,8 @@ export default function PlatoCard({
   qtyProps,
 }: {
   plato: any
+  /** Su categoría se muestra fuera de horario: se lee, no se pide. */
+  cerrado?: boolean
   esEstePlatoElDia: boolean
   platoDia: any
   color: string
@@ -44,6 +50,7 @@ export default function PlatoCard({
   const varianteLockedDelDia = esEstePlatoElDia && platoDia.varianteId && platoDia.variante ? platoDia.variante : null
   const platoTieneVariantes = plato.variantes && plato.variantes.length > 0
   const sobreMarca = textoSobre(color)
+  const sePide = plato.disponible && !cerrado
   return (
     <div className="tap-card" style={{
       background: 'var(--theme-surface)',
@@ -56,12 +63,12 @@ export default function PlatoCard({
       marginBottom: '8px',
       opacity: plato.disponible ? 1 : 0.4,
     }}>
-      <div onClick={() => plato.disponible && onOpenDetalle()} style={{
+      <div onClick={() => sePide && onOpenDetalle()} style={{
         width: '64px',
         height: '64px',
         borderRadius: 'var(--theme-radius-image)',
         flexShrink: 0,
-        cursor: plato.disponible ? 'pointer' : 'default',
+        cursor: sePide ? 'pointer' : 'default',
         background: 'var(--marca-tinte)',
         display: 'flex',
         alignItems: 'center',
@@ -76,13 +83,13 @@ export default function PlatoCard({
         ) : plato.nombre.charAt(0)}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div onClick={() => plato.disponible && onOpenDetalle()} style={{ cursor: plato.disponible ? 'pointer' : 'default' }}>
+        <div onClick={() => sePide && onOpenDetalle()} style={{ cursor: sePide ? 'pointer' : 'default' }}>
           <div style={{
             fontSize: '13px',
             fontWeight: 500,
             color: 'var(--theme-text)',
           }}>
-            {plato.nombre}{varianteLockedDelDia ? ` · ${varianteLockedDelDia.nombre}` : ''}
+            {`${plato.nombre}${varianteLockedDelDia ? ` · ${varianteLockedDelDia.nombre}` : ''}`}
           </div>
           <div style={{
             fontSize: '11px',
@@ -103,19 +110,19 @@ export default function PlatoCard({
             {esEstePlatoElDia ? (
               varianteLockedDelDia ? (
                 <>
-                  <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>${formatoPrecio(varianteLockedDelDia.precio)}</span>
-                  <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>${formatoPrecio(platoDia.precioEspecial)}</span>
+                  <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>{formatoPesos(varianteLockedDelDia.precio)}</span>
+                  <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>{formatoPesos(platoDia.precioEspecial)}</span>
                   <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>Plato del día</span>
                 </>
               ) : platoTieneVariantes ? (
                 <>
-                  <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--theme-text)' }}>desde ${formatoPrecio(plato.precio)}</span>
+                  <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--theme-text)' }}>{`desde ${formatoPesos(plato.precio)}`}</span>
                   <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>Plato del día</span>
                 </>
               ) : (
                 <>
-                  <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>${formatoPrecio(plato.precio)}</span>
-                  <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>${formatoPrecio(platoDia.precioEspecial)}</span>
+                  <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>{formatoPesos(plato.precio)}</span>
+                  <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>{formatoPesos(platoDia.precioEspecial)}</span>
                   <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>Plato del día</span>
                 </>
               )
@@ -134,7 +141,7 @@ export default function PlatoCard({
                 return (
                   <>
                     <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--theme-text)' }}>
-                      {platoTieneVariantes ? 'desde ' : ''}${formatoPrecio(plato.precio)}
+                      {`${platoTieneVariantes ? 'desde ' : ''}${formatoPesos(plato.precio)}`}
                     </span>
                     <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>Ofertas</span>
                   </>
@@ -145,7 +152,7 @@ export default function PlatoCard({
                 return (
                   <>
                     <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--theme-text)' }}>
-                      {platoTieneVariantes ? 'desde ' : ''}${formatoPrecio(plato.precio)}
+                      {`${platoTieneVariantes ? 'desde ' : ''}${formatoPesos(plato.precio)}`}
                     </span>
                     <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>2x1</span>
                     <span style={{ fontSize: '10px', color: color, fontWeight: 500 }}>Lleva 2, paga 1</span>
@@ -156,7 +163,7 @@ export default function PlatoCard({
                 // sin promo aplicable (o índice vacío / no-Pro) → exacto como hoy
                 return (
                   <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--theme-text)' }}>
-                    {platoTieneVariantes ? 'desde ' : ''}${formatoPrecio(plato.precio)}
+                    {`${platoTieneVariantes ? 'desde ' : ''}${formatoPesos(plato.precio)}`}
                   </span>
                 )
               }
@@ -166,7 +173,7 @@ export default function PlatoCard({
                 const minDesc = Math.min(...plato.variantes.map((v: any) => v.precio * (1 - effDiscount(plato.id, v.id) / 100)))
                 return (
                   <>
-                    <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>desde ${formatoPrecio(Math.round(minDesc))}</span>
+                    <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>{`desde ${formatoPesos(Math.round(minDesc))}`}</span>
                     <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>{pillText}</span>
                   </>
                 )
@@ -176,20 +183,20 @@ export default function PlatoCard({
               const precioDesc = Math.round(plato.precio * (1 - disc / 100))
               return (
                 <>
-                  <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>${formatoPrecio(plato.precio)}</span>
-                  <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>${formatoPrecio(precioDesc)}</span>
+                  <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>{formatoPesos(plato.precio)}</span>
+                  <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>{formatoPesos(precioDesc)}</span>
                   <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>{pillText}</span>
                 </>
               )
             })()}
             {calificacionesActivo && plato.resenas > 0 && (
               <span style={{ fontSize: '10px', color: 'var(--tema-rating-texto)', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                <Icono icono={Star} size={11} fill="currentColor" /> {plato.estrellas} <span style={{ color: 'var(--theme-text-subtle)' }}>({plato.resenas})</span>
+                <Icono icono={Star} size={11} fill="currentColor" /><span>{plato.estrellas}</span><span style={{ color: 'var(--theme-text-subtle)' }}>{`(${plato.resenas})`}</span>
               </span>
             )}
           </div>
           {plato.disponible
-            ? (plato.variantes && plato.variantes.length > 0
+            ? (cerrado || (plato.variantes && plato.variantes.length > 0)
                 ? null // Card click abre el modal; sin Qty inline para platos con variantes
                 : <QtyControl {...qtyProps(esEstePlatoElDia ? makeCartKey(plato.id, undefined, 'dia') : plato.id)} />)
             : <span style={{ fontSize: '10px', color: 'var(--tema-peligro)', fontWeight: 500 }}>Agotado</span>}

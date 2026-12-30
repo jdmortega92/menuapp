@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import type { Usuario, Plan, ConfigRestaurante } from '@/types'
+import type { Usuario, ConfigRestaurante } from '@/types'
 import { useRestauranteByUserId } from './data/useRestauranteByUserId'
 
 // ── useAuth: estado del usuario ──
@@ -70,49 +70,6 @@ export function useAuth() {
   const cargando = sessionCargando || (!!usuario && restauranteCargando && !errorRestaurante)
 
   return { usuario, restaurante: restaurante ?? null, cargando, errorRestaurante, mutateRestaurante }
-}
-
-// ── usePlan: verificar funciones por plan ──
-export function usePlan(plan: Plan) {
-  const esGratis = plan === 'gratis'
-  const esBasico = plan === 'basico'
-  const esPro = plan === 'pro'
-
-  return {
-    plan,
-    esGratis,
-    esBasico,
-    esPro,
-    puede: {
-      platosIlimitados: esBasico || esPro,
-      categoriasIlimitadas: esBasico || esPro,
-      subirFotos: esBasico || esPro,
-      qrPersonalizado: esBasico || esPro,
-      verGrafica: esBasico || esPro,
-      verPlatosMasVistos: esBasico || esPro,
-      verHorariosPico: esBasico || esPro,
-      marcarAgotado: esBasico || esPro,
-      menuPorHorario: esBasico || esPro,
-      personalizarColor: esBasico || esPro,
-      personalizarBanner: esBasico || esPro,
-      crearCombos: esPro,
-      crearPromos: esPro,
-      platoDia: esPro,
-      platoGanador: esPro,
-      calificaciones: esPro,
-      embudoConversion: esPro,
-      vistaVsPedido: esPro,
-      comparacionPeriodos: esPro,
-      mejoresPeoresDias: esPro,
-      reportePDF: esPro,
-      pedidosWhatsappStats: esPro,
-      calificacionPromedio: esPro,
-    },
-    limites: {
-      maxPlatos: esGratis ? 10 : Infinity,
-      maxCategorias: esGratis ? 1 : Infinity,
-    },
-  }
 }
 
 // ── useConfig: configuración del restaurante ──

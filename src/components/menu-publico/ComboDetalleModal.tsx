@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react'
 import { Utensils, X } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Modal from '@/components/ui/Modal'
-import { formatoPrecio } from '@/lib/precio'
+import { formatoPesos } from '@/lib/precio'
 import { textoSobre } from '@/lib/temaColor'
 
 // Modal de detalle de combo del menú público. Recibe el combo YA enriquecido
@@ -87,7 +87,7 @@ export default function ComboDetalleModal({
             borderRadius: '10px',
             flexShrink: 0,
           }}>
-            -{porcentajeAhorro}%
+            {`-${porcentajeAhorro}%`}
           </span>
         </div>
         <button type="button" onClick={onClose} aria-label="Cerrar" className="tap-control tap-target-44" style={{
@@ -127,7 +127,7 @@ export default function ComboDetalleModal({
           textTransform: 'uppercase',
           letterSpacing: '0.5px',
         }}>
-          Incluye {platosDelCombo.length} platos
+          {`Incluye ${platosDelCombo.length} platos`}
         </div>
 
         {/* Lista de platos del combo */}
@@ -167,7 +167,7 @@ export default function ComboDetalleModal({
                 fontWeight: 500,
                 color: 'var(--theme-text)',
               }}>
-                {plato.nombre}{plato.varianteNombre ? ` (${plato.varianteNombre})` : ''}
+                {`${plato.nombre}${plato.varianteNombre ? ` (${plato.varianteNombre})` : ''}`}
               </div>
               {plato.descripcion && (
                 <div style={{
@@ -189,7 +189,7 @@ export default function ComboDetalleModal({
                 color: 'var(--theme-text-subtle)',
                 marginTop: '4px',
               }}>
-                Precio individual: ${formatoPrecio(plato.precioEfectivo ?? plato.precio)}
+                {`Precio individual: ${formatoPesos(plato.precioEfectivo ?? plato.precio)}`}
               </div>
             </div>
           </div>
@@ -212,7 +212,7 @@ export default function ComboDetalleModal({
             marginBottom: '6px',
           }}>
             <span>Comprando por separado</span>
-            <span style={{ textDecoration: 'line-through' }}>${formatoPrecio(precioIndividual)}</span>
+            <span style={{ textDecoration: 'line-through' }}>{formatoPesos(precioIndividual)}</span>
           </div>
           <div style={{
             display: 'flex',
@@ -224,7 +224,7 @@ export default function ComboDetalleModal({
             color: 'var(--theme-text)',
           }}>
             <span>Precio del combo</span>
-            <span style={{ color: color }}>${formatoPrecio(combo.precio)}</span>
+            <span style={{ color: color }}>{formatoPesos(combo.precio)}</span>
           </div>
           <div style={{
             display: 'flex',
@@ -237,7 +237,7 @@ export default function ComboDetalleModal({
             borderTop: '1px solid var(--theme-border)',
           }}>
             <span>Tu ahorro</span>
-            <span>${formatoPrecio(ahorro)}</span>
+            <span>{formatoPesos(ahorro)}</span>
           </div>
         </div>
 
@@ -255,7 +255,7 @@ export default function ComboDetalleModal({
           fontWeight: 500,
           cursor: 'pointer',
         }}>
-          Agregar combo al pedido · ${formatoPrecio(combo.precio)}
+          {`Agregar combo al pedido · ${formatoPesos(combo.precio)}`}
         </div>
       </div>
     </Modal>

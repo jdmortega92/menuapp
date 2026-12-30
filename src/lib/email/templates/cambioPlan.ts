@@ -1,6 +1,7 @@
 import { PUBLIC_BASE_URL } from '@/lib/urls'
 import { fechaLargaColombia } from '@/lib/fechas'
 import { envolverHtml, escaparHtml } from './base'
+import { notaBajadaGratis } from './bajadaGratis'
 import type { EmailRenderizado } from './bienvenida'
 
 // Jerarquía de planes para decidir la dirección del cambio.
@@ -25,6 +26,10 @@ export interface CambioPlanParams {
   fecha_cambio?: string
   /** Renovación: el plan_expira que se le pasó a aplicar_pago_aprobado. */
   plan_expira?: string
+  /** Bajada a Gratis: último día con el menú completo (finDeGracia). */
+  gracia_hasta?: string
+  /** Bajada a Gratis: si pagó alguna vez (decide si se ocultan las fotos). */
+  fue_pago?: boolean
 }
 
 export type VarianteCambioPlan = 'renovacion' | 'cambio_periodo' | 'subida' | 'bajada'
@@ -46,7 +51,7 @@ export function varianteCambioPlan(p: Pick<CambioPlanParams, 'plan_nuevo' | 'pla
 // Bajada: confirma el cambio, avisa qué deja de verse y deja la puerta abierta.
 // Mismo plan con periodo distinto: solo cambia la facturación, copy propio
 // sin lista de funciones (no se desbloqueó ni ocultó nada).
-export function cambioPlan({ plan_nuevo, plan_anterior, periodo_nuevo, periodo_anterior, fecha_cambio, plan_expira }: CambioPlanParams): EmailRenderizado {
+export function cambioPlan({ plan_nuevo, plan_anterior, periodo_nuevo, periodo_anterior, fecha_cambio, plan_expira, gracia_hasta, fue_pago }: CambioPlanParams): EmailRenderizado {
   const variante = varianteCambioPlan({ plan_nuevo, plan_anterior, periodo_nuevo, periodo_anterior })
   const esSubida = variante === 'subida'
   const nombreNuevo = NOMBRE_PLAN[plan_nuevo] ?? plan_nuevo
@@ -131,11 +136,11 @@ export function cambioPlan({ plan_nuevo, plan_anterior, periodo_nuevo, periodo_a
     return { subject: `Tu plan ${nombreConPeriodo} ya está activo`, html, text }
   }
 
-  // Bajada: al plan gratis se ocultan fotos y funciones premium; entre planes
+  // Bajada: al plan gratis se ocultan funciones y platos (bajadaGratis); entre planes
   // pagos solo se pierden las funciones del plan superior.
   const nota =
     plan_nuevo === 'gratis'
-      ? 'Las fotos de tus platos y las funciones premium quedan ocultas, pero no se borran: si vuelves a un plan pago, todo reaparece tal como lo dejaste.'
+      ? notaBajadaGratis(plan_anterior, gracia_hasta, fue_pago)
       : 'Las funciones exclusivas de tu plan anterior quedan ocultas, pero no se borran: si vuelves a subir de plan, todo reaparece tal como lo dejaste.'
 
   // Bajada DIFERIDA (F4.b-1): el usuario canceló pero le queda ciclo pagado, así

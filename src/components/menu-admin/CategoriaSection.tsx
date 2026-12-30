@@ -4,8 +4,11 @@ import { memo, useState } from 'react'
 import { ChevronUp, ChevronDown, MoreHorizontal, X, Check, Folder } from 'lucide-react'
 import Icono, { estiloBotonIcono } from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import { useCierreDiferido } from '@/hooks/useCierreDiferido'
 import { createClient } from '@/lib/supabase-browser'
 import { formato12h } from '@/lib/time'
+import { TEXTO_OCULTO } from '@/lib/limiteGratis'
+import { AvisoLimite } from './AvisosGratis'
 import { validarCategoria } from './CategoriaForm'
 import PlatoForm from './PlatoForm'
 import PlatoEditPanel from './PlatoEditPanel'
@@ -50,19 +53,30 @@ function CategoriaRenameForm({
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [guardando, setGuardando] = useState(false)
   const [guardado, setGuardado] = useState(false)
+  const [fallo, setFallo] = useState(false)
+  const cerrarLuego = useCierreDiferido(onClose)
 
   async function guardar() {
+    if (guardando || guardado) return // Enter repetido
     setIntento(true)
     setTouched({ nombre: true })
     const errores = validarCategoria(nombre)
     if (Object.keys(errores).length > 0) return
+    setFallo(false)
     setGuardando(true)
     const supabase = createClient()
-    await supabase.from('categorias').update({ nombre }).eq('id', catId)
+    // .select: con la sesión vencida la base no da error, solo cambia cero filas.
+    const { data, error } = await supabase.from('categorias').update({ nombre }).eq('id', catId).select('id')
+    if (error || !data?.length) {
+      console.error('Error al renombrar la categoría:', error)
+      setGuardando(false)
+      setFallo(true)
+      return
+    }
     await mutateCategoriasYPlatos()
     setGuardando(false)
     setGuardado(true)
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
   }
 
   const errores = validarCategoria(nombre)
@@ -91,6 +105,11 @@ function CategoriaRenameForm({
           {errores.nombre}
         </div>
       )}
+      {fallo && (
+        <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginTop: '4px' }}>
+          No pudimos guardar el nombre. Revisa tu conexión e intenta de nuevo.
+        </div>
+      )}
     </div>
   )
 }
@@ -107,10 +126,15 @@ function CategoriaSection({
   cat,
   catIdx,
   totalCategorias,
+  buscando,
   renombrando,
   menuAbierto,
   formPlatoAbierto,
   ordenSiguientePlato,
+  enLimitePlatos,
+  avisoLimitePlatos,
+  onCerrarAvisoLimite,
+  idsVisibles,
   platoExpandido,
   restId,
   combos,
@@ -143,10 +167,19 @@ function CategoriaSection({
   cat: CategoriaRow
   catIdx: number
   totalCategorias: number
+  /** Con búsqueda se ve solo una parte de la lista: no se puede reordenar. */
+  buscando: boolean
   renombrando: boolean
   menuAbierto: boolean
   formPlatoAbierto: boolean
   ordenSiguientePlato: number
+  /** Plan Gratis lleno: el formulario ya abierto no guarda. */
+  enLimitePlatos: boolean
+  /** Se tocó "+ Plato" con el plan Gratis lleno. */
+  avisoLimitePlatos: boolean
+  onCerrarAvisoLimite: () => void
+  /** Ids de categorías y platos que ven los clientes; null = todos. */
+  idsVisibles: Set<string> | null
   platoExpandido: string | null
   restId: string | undefined
   combos: any[]
@@ -176,6 +209,8 @@ function CategoriaSection({
   onCascadeCleanup: () => Promise<void>
   onCerrarEditPlato: () => void
 }) {
+  const sube = !buscando && catIdx > 0
+  const baja = !buscando && catIdx < totalCategorias - 1
   return (
     <div style={{ padding: '0 20px', marginBottom: '14px', position: 'relative' }}>
 
@@ -196,13 +231,13 @@ function CategoriaSection({
                 se solaparían verticalmente; espeja el patrón de PlatoCard) */}
             <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
               <button type="button" aria-label="Subir categoría" className="tap-target-44 accion-icono"
-                onClick={() => onMoverCategoria(cat.id, 'arriba')}
-                style={{ ...estiloBotonIcono, cursor: catIdx > 0 ? 'pointer' : 'default', color: catIdx > 0 ? undefined : 'var(--border-light)' }}>
+                onClick={() => onMoverCategoria(cat.id, 'arriba')} disabled={!sube}
+                style={{ ...estiloBotonIcono, cursor: sube ? 'pointer' : 'default', color: sube ? undefined : 'var(--border-light)' }}>
                 <Icono icono={ChevronUp} size={16} />
               </button>
               <button type="button" aria-label="Bajar categoría" className="tap-target-44 accion-icono"
-                onClick={() => onMoverCategoria(cat.id, 'abajo')}
-                style={{ ...estiloBotonIcono, cursor: catIdx < totalCategorias - 1 ? 'pointer' : 'default', color: catIdx < totalCategorias - 1 ? undefined : 'var(--border-light)' }}>
+                onClick={() => onMoverCategoria(cat.id, 'abajo')} disabled={!baja}
+                style={{ ...estiloBotonIcono, cursor: baja ? 'pointer' : 'default', color: baja ? undefined : 'var(--border-light)' }}>
                 <Icono icono={ChevronDown} size={16} />
               </button>
             </div>
@@ -230,6 +265,10 @@ function CategoriaSection({
         </div>
       )}
 
+      {idsVisibles && !idsVisibles.has(cat.id) && (
+        <div style={{ marginBottom: '10px' }}><span className="badge badge-warning">{TEXTO_OCULTO}</span></div>
+      )}
+
       {/* Menú ⋯ categoría */}
       {menuAbierto && (
         <>
@@ -250,6 +289,10 @@ function CategoriaSection({
         </>
       )}
 
+      {avisoLimitePlatos && (
+        <div style={{ marginBottom: '10px' }}><AvisoLimite que="platos" onCerrar={onCerrarAvisoLimite} /></div>
+      )}
+
       {/* Form nuevo plato */}
       {formPlatoAbierto && (
         <PlatoForm
@@ -257,6 +300,7 @@ function CategoriaSection({
           categoriaId={cat.id}
           categoriaNombre={cat.nombre}
           ordenSiguiente={ordenSiguientePlato}
+          enLimite={enLimitePlatos}
           mutateCategoriasYPlatos={mutateCategoriasYPlatos}
           onClose={onCerrarFormPlato}
         />
@@ -270,8 +314,9 @@ function CategoriaSection({
           <PlatoCard
             plato={plato}
             categoriaId={cat.id}
-            pIdx={pIdx}
-            totalPlatos={cat.platos.length}
+            sube={!buscando && pIdx > 0}
+            baja={!buscando && pIdx < cat.platos.length - 1}
+            oculto={!!idsVisibles && !idsVisibles.has(plato.id)}
             onToggleExpand={onToggleExpand}
             onMoverPlato={onMoverPlato}
             onToggleDisponible={onToggleDisponible}

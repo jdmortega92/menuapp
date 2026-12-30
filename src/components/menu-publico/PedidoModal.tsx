@@ -6,7 +6,7 @@ import Icono from '@/components/ui/Icono'
 import Modal from '@/components/ui/Modal'
 import ErrorCarga from '@/components/ui/ErrorCarga'
 import AvisoQuitados from '@/components/menu-publico/AvisoQuitados'
-import { formatoPrecio } from '@/lib/precio'
+import { formatoPesos } from '@/lib/precio'
 import { textoSobre } from '@/lib/temaColor'
 import type { EstadoEnvio } from '@/hooks/useCart'
 
@@ -90,7 +90,7 @@ export default function PedidoModal({
     >
       {esQR && !vacio && (
         <div style={{ padding: '12px 20px', background: 'var(--tema-info-fondo)', fontSize: '12px', color: 'var(--tema-info)' }}>
-          Mesa {qrMesa?.replace('mesa', '')} · Muéstrale este resumen al mesero
+          {`Mesa ${qrMesa?.replace('mesa', '') ?? ''} · Muéstrale este resumen al mesero`}
         </div>
       )}
       {vacio ? (
@@ -124,7 +124,7 @@ export default function PedidoModal({
                 color: 'var(--theme-text)',
                 fontFamily: 'var(--theme-font-body)',
               }}>
-                {item.plato.nombre}{item.variante ? ` · ${item.variante.nombre}` : ''}
+                {`${item.plato.nombre}${item.variante ? ` · ${item.variante.nombre}` : ''}`}
               </div>
               <div style={{
                 fontSize: '12px',
@@ -132,8 +132,8 @@ export default function PedidoModal({
                 fontFamily: 'var(--theme-font-body)',
               }}>
                 {item.promo ? (
-                  <><span style={{ textDecoration: 'line-through', marginRight: '4px' }}>${formatoPrecio(item.variante ? item.variante.precio : item.plato.precio)}</span><span style={{ color: color, fontWeight: 500 }}>${formatoPrecio(item.promo.precioUnitario)} c/u</span> <span style={{ fontSize: '10px', color: 'var(--tema-ok)' }}>({item.promo.etiqueta})</span></>
-                ) : `$${formatoPrecio(item.variante ? item.variante.precio : item.plato.precio)} c/u`}
+                  <><span style={{ textDecoration: 'line-through', marginRight: '4px' }}>{formatoPesos(item.variante ? item.variante.precio : item.plato.precio)}</span><span style={{ color: color, fontWeight: 500, marginRight: '4px' }}>{`${formatoPesos(item.promo.precioUnitario)} c/u`}</span><span style={{ fontSize: '10px', color: 'var(--tema-ok)' }}>{`(${item.promo.etiqueta})`}</span></>
+                ) : <span>{`${formatoPesos(item.variante ? item.variante.precio : item.plato.precio)} c/u`}</span>}
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -169,7 +169,7 @@ export default function PedidoModal({
               color: 'var(--theme-text)',
               fontFamily: 'var(--theme-font-body)',
             }}>
-              ${formatoPrecio((item.promo ? item.promo.precioUnitario : (item.variante ? item.variante.precio : item.plato.precio)) * item.cantidad)}
+              {formatoPesos((item.promo ? item.promo.precioUnitario : (item.variante ? item.variante.precio : item.plato.precio)) * item.cantidad)}
             </div>
           </div>
         ))}
@@ -196,7 +196,7 @@ export default function PedidoModal({
           borderTop: '1px solid var(--theme-border)',
         }}>
           <span style={{ fontSize: '15px', fontWeight: 500, color: 'var(--theme-text)', fontFamily: 'var(--theme-font-body)' }}>Total</span>
-          <span style={{ fontSize: '20px', fontWeight: 500, color: 'var(--theme-text)', fontFamily: 'var(--theme-font-body)' }}>${formatoPrecio(totalPedido)}</span>
+          <span style={{ fontSize: '20px', fontWeight: 500, color: 'var(--theme-text)', fontFamily: 'var(--theme-font-body)' }}>{formatoPesos(totalPedido)}</span>
         </div>
         {esQR ? (
           <div style={{ marginTop: '16px', textAlign: 'center' }}>

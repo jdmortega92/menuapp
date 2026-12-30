@@ -1,5 +1,6 @@
 import { PUBLIC_BASE_URL } from '@/lib/urls'
 import { envolverHtml, escaparHtml } from './base'
+import { notaBajadaGratis } from './bajadaGratis'
 import type { EmailRenderizado } from './bienvenida'
 
 // Correo de cambio agendado YA APLICADO (F4.b-2). Lo dispara el cron el día en
@@ -10,7 +11,7 @@ import type { EmailRenderizado } from './bienvenida'
 
 const NOMBRE_PLAN: Record<string, string> = { gratis: 'Gratis', basico: 'Básico', pro: 'Pro' }
 
-export function cambioAplicado(p: { planAnterior: string; planNuevo: string }): EmailRenderizado {
+export function cambioAplicado(p: { planAnterior: string; planNuevo: string; graciaHasta?: string; fuePago?: boolean }): EmailRenderizado {
   const nombreAnterior = NOMBRE_PLAN[p.planAnterior] ?? p.planAnterior
   const nombreNuevo = NOMBRE_PLAN[p.planNuevo] ?? p.planNuevo
   const urlSuscripcion = `${PUBLIC_BASE_URL}/suscripcion`
@@ -19,7 +20,7 @@ export function cambioAplicado(p: { planAnterior: string; planNuevo: string }): 
   const entrada = `Como lo programaste, hoy terminó tu ciclo del plan ${nombreAnterior} y tu cuenta pasó a ${nombreNuevo}. Usaste tu plan hasta el último día pagado.`
   const nota =
     p.planNuevo === 'gratis'
-      ? 'Las fotos de tus platos y las funciones premium quedan ocultas, pero no se borran: si vuelves a un plan pago, todo reaparece tal como lo dejaste.'
+      ? notaBajadaGratis(p.planAnterior, p.graciaHasta, p.fuePago)
       : 'Las funciones exclusivas de tu plan anterior quedan ocultas, pero no se borran: si vuelves a subir de plan, todo reaparece tal como lo dejaste.'
 
   const html = envolverHtml(`

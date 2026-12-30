@@ -2,20 +2,20 @@
 
 import { MessageCircle } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
+import type { estadoHorario } from '@/lib/horarioRestaurante'
 import { formato12h } from '@/lib/time'
 import { textoSobre } from '@/lib/temaColor'
 import { textoTipoNegocio } from '@/lib/tiposNegocio'
 
 // Presentación/landing del restaurante (solo origen enlace web; en QR se entra
-// directo al menú). El gate (!mostrarMenu) vive en la página. `ahora`/`horaActual`
-// llegan como props (mismo timestamp por-render del useTick de la página).
+// directo al menú). El gate (!mostrarMenu) vive en la página. `estado` llega como
+// prop: es el mismo abierto/cerrado que muestra el encabezado del menú.
 export default function RestaurantLanding({
   restaurante,
   horariosRest,
   esBasicoPublico,
   color,
-  ahora,
-  horaActual,
+  estado,
   whatsappActivo,
   onVerMenu,
 }: {
@@ -23,8 +23,7 @@ export default function RestaurantLanding({
   horariosRest: any[]
   esBasicoPublico: boolean
   color: string
-  ahora: Date
-  horaActual: string
+  estado: ReturnType<typeof estadoHorario>
   whatsappActivo: boolean | undefined
   onVerMenu: () => void
 }) {
@@ -98,145 +97,31 @@ export default function RestaurantLanding({
         </div>
 
         {/* Meta: estado + tipo + ciudad */}
-        {(() => {
-          if (horariosRest.length === 0) {
-            return (
-              <div style={{
-                fontSize: '12px',
-                color: 'var(--theme-text-muted)',
-                display: 'flex',
-                gap: '6px',
-                alignItems: 'center',
-              }}>
-                {tipoTexto && <span>{tipoTexto}</span>}
-                {tipoTexto && <span>·</span>}
-                <span>{restaurante.ciudad}</span>
-              </div>
-            )
-          }
-
-          const diasSemana = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-          const diaHoy = diasSemana[ahora.getDay()]
-          const horarioHoy = horariosRest.find((h: any) => h.dia === diaHoy)
-
-          let estadoBadge = null
-          let estadoTexto = null
-
-          if (horarioHoy?.cerrado) {
-            estadoBadge = (
-              <span style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontSize: '12px',
-                fontWeight: 500,
-                color: 'var(--tema-peligro)',
-              }}>
-                <span style={{
-                  width: '7px',
-                  height: '7px',
-                  borderRadius: '50%',
-                  background: 'var(--tema-peligro)',
-                }} />
-                Cerrado hoy
-              </span>
-            )
-          } else if (horarioHoy) {
-            const apertura = horarioHoy.hora_apertura.slice(0, 5)
-            const cierre = horarioHoy.hora_cierre.slice(0, 5)
-            const abiertoAhora = horaActual >= apertura && horaActual <= cierre
-
-            if (abiertoAhora) {
-              estadoBadge = (
-                <span style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  color: 'var(--tema-ok)',
-                }}>
-                  <span style={{
-                    width: '7px',
-                    height: '7px',
-                    borderRadius: '50%',
-                    background: 'var(--tema-ok)',
-                  }} />
-                  Abierto
-                </span>
-              )
-              estadoTexto = `Cierra a las ${formato12h(horarioHoy.hora_cierre)}`
-            } else if (horaActual < apertura) {
-              estadoBadge = (
-                <span style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  color: 'var(--theme-text-subtle)',
-                }}>
-                  <span style={{
-                    width: '7px',
-                    height: '7px',
-                    borderRadius: '50%',
-                    background: 'var(--theme-text-subtle)',
-                  }} />
-                  Cerrado
-                </span>
-              )
-              estadoTexto = `Abre a las ${formato12h(horarioHoy.hora_apertura)}`
-            } else {
-              estadoBadge = (
-                <span style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  color: 'var(--theme-text-subtle)',
-                }}>
-                  <span style={{
-                    width: '7px',
-                    height: '7px',
-                    borderRadius: '50%',
-                    background: 'var(--theme-text-subtle)',
-                  }} />
-                  Cerrado
-                </span>
-              )
-              estadoTexto = 'Abre mañana'
-            }
-          }
-
-          return (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap',
+          fontSize: '12px',
+          color: 'var(--theme-text-muted)',
+          marginBottom: estado?.detalle ? '4px' : '0',
+        }}>
+          {estado && (
             <>
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                flexWrap: 'wrap',
-                fontSize: '12px',
-                color: 'var(--theme-text-muted)',
-                marginBottom: estadoTexto ? '4px' : '0',
-              }}>
-                {estadoBadge}
-                {estadoBadge && <span>·</span>}
-                {tipoTexto && <span>{tipoTexto}</span>}
-                {tipoTexto && <span>·</span>}
-                <span>{restaurante.ciudad}</span>
-              </div>
-              {estadoTexto && (
-                <div style={{
-                  fontSize: '11px',
-                  color: 'var(--theme-text-subtle)',
-                }}>
-                  {estadoTexto}
-                </div>
-              )}
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 500, color: estado.abierto ? 'var(--tema-ok)' : 'var(--theme-text-subtle)' }}>
+                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: 'currentColor' }} />
+                <span>{estado.abierto ? 'Abierto' : 'Cerrado'}</span>
+              </span>
+              <span>·</span>
             </>
-          )
-        })()}
+          )}
+          {tipoTexto && <span>{tipoTexto}</span>}
+          {tipoTexto && <span>·</span>}
+          <span>{restaurante.ciudad}</span>
+        </div>
+        {estado?.detalle && (
+          <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)' }}>{estado.detalle}</div>
+        )}
       </div>
 
       {/* Info */}

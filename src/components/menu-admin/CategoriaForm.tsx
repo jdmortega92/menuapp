@@ -4,7 +4,9 @@ import { memo, useState } from 'react'
 import { Check } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import { useCierreDiferido } from '@/hooks/useCierreDiferido'
 import { createClient } from '@/lib/supabase-browser'
+import { TEXTO_LIMITE } from '@/lib/limiteGratis'
 
 // Validador de categoría — module-level y puro. Lo comparten este form (crear)
 // y el form inline de renombrar que sigue viviendo en /menu.
@@ -25,11 +27,14 @@ export function validarCategoria(nombre: string): Record<string, string> {
 function CategoriaForm({
   restId,
   ordenSiguiente,
+  enLimite,
   mutateCategoriasYPlatos,
   onClose,
 }: {
   restId: string | undefined
   ordenSiguiente: number
+  /** Ya no cabe otra en el plan Gratis (pudo llenarse desde otra pestaña). */
+  enLimite: boolean
   mutateCategoriasYPlatos: () => Promise<unknown>
   onClose: () => void
 }) {
@@ -38,28 +43,42 @@ function CategoriaForm({
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [guardando, setGuardando] = useState(false)
   const [guardado, setGuardado] = useState(false)
+  const [fallo, setFallo] = useState('')
+  const cerrarLuego = useCierreDiferido(onClose)
 
   async function guardar() {
+    if (guardando || guardado) return // Enter repetido
     setIntento(true)
     setTouched({ nombre: true })
     const errores = validarCategoria(nombre)
     if (Object.keys(errores).length > 0 || !restId) return
+    if (enLimite) {
+      setFallo(`${TEXTO_LIMITE.categorias} Para crear más, activa un plan.`)
+      return
+    }
+    setFallo('')
     setGuardando(true)
     const supabase = createClient()
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('categorias')
       .insert({ restaurante_id: restId, nombre, orden: ordenSiguiente })
       .select()
       .single()
 
-    if (data) {
-      await mutateCategoriasYPlatos()
+    if (error || !data) {
+      console.error('Error al crear categoría:', error)
+      setGuardando(false)
+      setFallo('No pudimos guardar la categoría. Revisa tu conexión e intenta de nuevo.')
+      // Si se guardó y solo se perdió la respuesta, que se vea antes de reintentar.
+      void mutateCategoriasYPlatos()
+      return
     }
+    await mutateCategoriasYPlatos()
     setGuardando(false)
     setGuardado(true)
     // El tick "✓ Guardado" queda visible 1.2s y luego onClose desmonta el form
     // (el desmontaje reemplaza los resets manuales del timer original).
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
   }
 
   const errores = validarCategoria(nombre)
@@ -81,6 +100,7 @@ function CategoriaForm({
             {errores.nombre}
           </div>
         )}
+        {fallo && <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '10px' }}>{fallo}</div>}
         <div style={{ display: 'flex', gap: '8px' }}>
           <Boton onClick={guardar} disabled={guardando || guardado}
             style={{ flex: 1, opacity: valido ? 1 : 0.5, cursor: valido ? 'pointer' : 'default' }}>

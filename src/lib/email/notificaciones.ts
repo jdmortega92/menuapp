@@ -33,18 +33,21 @@ export async function notificarPlanActivo(p: {
 
 // F4.b-2: los dos avisos del cron de suscripciones. Mismo contrato que arriba
 // (sin cookies, solo RESEND_API_KEY): el cron tampoco tiene sesion.
-export async function notificarPlanVencido(p: { to: string; planAnterior: string }) {
-  return enviarEmail({ to: p.to, ...planVencido(p.planAnterior) })
+// graciaHasta: ultimo dia con el menu completo (finDeGracia), o '' si no hay.
+export async function notificarPlanVencido(p: { to: string; planAnterior: string; graciaHasta: string; fuePago: boolean }) {
+  return enviarEmail({ to: p.to, ...planVencido(p.planAnterior, p.graciaHasta, p.fuePago) })
 }
 
 export async function notificarCambioAplicado(p: {
   to: string
   planAnterior: string
   planNuevo: string
+  graciaHasta: string
+  fuePago: boolean
 }) {
   return enviarEmail({
     to: p.to,
-    ...cambioAplicado({ planAnterior: p.planAnterior, planNuevo: p.planNuevo }),
+    ...cambioAplicado(p),
   })
 }
 

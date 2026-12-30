@@ -17,13 +17,14 @@ import PlatoDetalleModal from '@/components/menu-publico/PlatoDetalleModal'
 import BandejaFlotante from '@/components/menu-publico/BandejaFlotante'
 import RestaurantLanding from '@/components/menu-publico/RestaurantLanding'
 import { formato12h } from '@/lib/time'
+import { estadoHorario } from '@/lib/horarioRestaurante'
 import { TEMAS_BASE, textoSobre } from '@/lib/temaColor'
 import { estiloMenuPublico } from '@/lib/estiloTema'
 import { resolverTema } from '@/lib/temaPersonalizado'
 import { useMenuVisibility } from '@/hooks/useMenuVisibility'
 import { usePromoIndices } from '@/hooks/usePromoIndices'
 import { fechaColombia } from '@/lib/fechas'
-import { formatoPrecio } from '@/lib/precio'
+import { formatoPesos } from '@/lib/precio'
 import { formatDias } from '@/lib/dias'
 import { useRestauranteBySlug } from '@/hooks/data/useRestauranteBySlug'
 import { useCategoriasYPlatos } from '@/hooks/data/useCategoriasYPlatos'
@@ -41,7 +42,10 @@ import { useCart } from '@/hooks/useCart'
 import { mostrarFotosPublico } from '@/lib/fotosGate'
 import { textoTipoNegocio } from '@/lib/tiposNegocio'
 import { sorprendemeDisponible } from '@/lib/sorprendeme'
+import { menuVisible } from '@/lib/limiteGratis'
 import type { Plan } from '@/types'
+
+const textoHorario = (cat: any) => `Se puede pedir de ${formato12h(cat.hora_inicio)} a ${formato12h(cat.hora_fin)}`
 
 export default function MenuPublicoPage() {
   const params = useParams()
@@ -62,7 +66,7 @@ export default function MenuPublicoPage() {
   const restId = restaurante?.id ?? null
 
   const { data: cyp, isLoading: l1, error: errorCyp, mutate: mutateCyp } = useCategoriasYPlatos(restId)
-  const { data: calif, isLoading: l2 } = useCalificacionesAggregate(restId)
+  const { data: calif, isLoading: l2, error: errorCalif } = useCalificacionesAggregate(restId)
   const { data: platoDiaRaw, isLoading: l3 } = usePlatoDelDia(restId)
   const { data: combosRaw, isLoading: l4, error: errorCombos, mutate: mutateCombos } = useCombos(restId)
   const { data: promosRaw, isLoading: l5, error: errorPromos, mutate: mutatePromos } = usePromos(restId)
@@ -81,19 +85,27 @@ export default function MenuPublicoPage() {
   // Sin datos, isLoading vuelve a true en cada reintento automático de SWR: el
   // `!falla` evita que la pantalla de error parpadee a "Cargando menú...".
   const cargando = cargandoRest || (!!restId && (
-    l1 || l2 || l3 || (l4 && !fallaCombos) || (l5 && !fallaPromos) || l6 || (l7 && !fallaConfig) || l8
+    l1 || (l2 && !errorCalif) || l3 || (l4 && !fallaCombos) || (l5 && !fallaPromos) || l6 || (l7 && !fallaConfig) || l8
   ))
 
   useTick(60_000)
 
   const horariosRest = horariosData ?? []
-  const combosPublico = combosRaw ?? []
+  // Los combos son de Pro. Se vacían aquí para que, si el plan vence con el menú
+  // abierto, el combo del pedido salga con el aviso de "ya no disponible".
+  const combosPublico = restaurante?.plan === 'pro' ? combosRaw ?? [] : []
   const promosPublico = promosRaw ?? []
   const platoDia = platoDiaRaw ?? null
 
+  // Límite del plan Gratis (lib/limiteGratis): se aplica AQUÍ, antes de todo lo
+  // que lee el menú (búsqueda, filtros, Sorpréndeme, detalle, destacados, pedido).
+  const visible = useMemo(() => cyp ? menuVisible({
+    ...cyp, plan: restaurante?.plan, enGracia: restaurante?.en_gracia,
+  }) : null, [cyp, restaurante?.plan, restaurante?.en_gracia])
+
   const categorias = useMemo(() => {
-    if (!cyp) return []
-    const { categorias: cats, platos } = cyp
+    if (!visible) return []
+    const { categorias: cats, platos } = visible
     return cats.map((cat) => ({
       id: cat.id,
       nombre: cat.nombre,
@@ -116,7 +128,7 @@ export default function MenuPublicoPage() {
           }
         }),
     }))
-  }, [cyp, calif])
+  }, [visible, calif])
 
   const [mostrarCombos, setMostrarCombos] = useState(false)
   const [comboDetalle, setComboDetalle] = useState<any>(null)
@@ -181,6 +193,10 @@ export default function MenuPublicoPage() {
     ...combosPublico.map((c: any) => ({ id: c.id, nombre: c.nombre, precio: c.precio, descripcion: c.descripcion || '', disponible: true, foto_url: null })),
   ]
 
+  // undefined si el plato salió del menú con su detalle abierto (borrado, u oculto
+  // al vencer el plan): el detalle se cierra y la bandeja del pedido vuelve.
+  const platoAbierto = platoDetalle ? todosLosPlatos.find((p: any) => p.id === platoDetalle.id) : undefined
+
   // F8.5a — enrich each combo with variante names/prices for display.
   // Runs after todosLosPlatos so the plato/variante lookup has data.
   const combosEnriquecidos = combosPublico.map((combo: any) => ({
@@ -193,7 +209,6 @@ export default function MenuPublicoPage() {
   // cadena entera se recomputa cada render a propósito (visibilidad por horario).
   const ahora = new Date()
   const {
-    horaActual,
     estadoMenu,
     combosVisibles,
     promosVisibles,
@@ -213,6 +228,8 @@ export default function MenuPublicoPage() {
     busqueda,
     ahora,
   })
+  const totalResultados = categoriasFiltradas.reduce((s, c) => s + c.platos.length, 0)
+  const estadoRest = estadoHorario(horariosRest, ahora)
   // Re-alias local para que TS narrowee platoDia/platoGanador en el JSX
   // (aliased condition narrowing requiere el `x && ...` en este scope).
   // Idéntico en valor: el flag del hook ya incluye la truthiness de x.
@@ -263,14 +280,22 @@ export default function MenuPublicoPage() {
     todosLosPlatos,
     estadoMenu,
     ahora,
-    refrescarMenu: () => { mutateCyp(); mutateCombos() },
+    refrescarMenu: () => { mutateRest(); mutateCyp(); mutateCombos() },
     platoDia,
     effDiscount,
     has2x1,
     restaurante,
     esQR,
     qrMesa,
+    pedidoAbierto: mostrarPedido,
   })
+
+  // Igual que platoAbierto: si el combo deja de venderse con su detalle abierto
+  // (plan vencido, combo apagado, fuera de horario), el detalle se cierra.
+  const comboAbierto = comboDetalle && combosVisibles.some((c: any) => c.id === comboDetalle.id)
+  // El detalle abierto de un plato cuya categoría cerró se sigue leyendo, sin pedir.
+  const categoriaDelDetalle = platoAbierto && categorias.find((c: any) => c.platos.some((p: any) => p.id === platoAbierto.id))
+  const detalleCerrado = !!categoriaDelDetalle && !categoriasPorHorario.includes(categoriaDelDetalle)
 
   const [sorpresaPlatos, setSorpresaPlatos] = useState<typeof todosLosPlatos>([])
   function sorprendeme() {
@@ -363,10 +388,13 @@ export default function MenuPublicoPage() {
             horariosRest={horariosRest}
             esBasicoPublico={esBasicoPublico}
             color={color}
-            ahora={ahora}
-            horaActual={horaActual}
+            estado={estadoRest}
             whatsappActivo={config?.whatsapp_activo}
-            onVerMenu={() => setMostrarMenu(true)}
+            onVerMenu={() => {
+              setMostrarMenu(true)
+              // El botón está al final de la presentación: sin esto el menú abre a la mitad.
+              window.scrollTo({ top: 0, behavior: 'instant' })
+            }}
           />
         )}
         {mostrarMenu && (<>
@@ -451,35 +479,15 @@ export default function MenuPublicoPage() {
               </>
             )}
             <span>{restaurante.ciudad}</span>
-            {(() => {
-              // Indicador de abierto/cerrado ahora mismo
-              if (horariosRest.length === 0) return null
-              const diasSemana = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-              const diaHoy = diasSemana[ahora.getDay()]
-              const horarioHoy = horariosRest.find((h: any) => h.dia === diaHoy)
-              if (!horarioHoy) return null
-              if (horarioHoy.cerrado) {
-                return (
-                  <>
-                    <span>·</span>
-                    <span style={{ color: 'var(--tema-peligro)', fontWeight: 500 }}>● Cerrado hoy</span>
-                  </>
-                )
-              }
-              const abiertoAhora = horaActual >= horarioHoy.hora_apertura.slice(0, 5)
-                && horaActual <= horarioHoy.hora_cierre.slice(0, 5)
-              return (
-                <>
-                  <span>·</span>
-                  <span style={{
-                    color: abiertoAhora ? 'var(--tema-ok)' : 'var(--theme-text-subtle)',
-                    fontWeight: 500,
-                  }}>
-                    ● {abiertoAhora ? 'Abierto ahora' : `Cierra a las ${formato12h(horarioHoy.hora_cierre)}`}
-                  </span>
-                </>
-              )
-            })()}
+            {/* Abierto/cerrado ahora mismo (lib/horarioRestaurante) */}
+            {estadoRest && (
+              <>
+                <span>·</span>
+                <span style={{ color: estadoRest.abierto ? 'var(--tema-ok)' : 'var(--theme-text-subtle)', fontWeight: 500 }}>
+                  {`● ${estadoRest.abierto ? 'Abierto' : 'Cerrado'}${estadoRest.detalle && ` · ${estadoRest.detalle}`}`}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -510,7 +518,7 @@ export default function MenuPublicoPage() {
             }} />
           {busqueda.trim() && (
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--theme-text-muted)' }}>{categoriasFiltradas.reduce((s, c) => s + c.platos.length, 0)} resultados</span>
+              <span style={{ fontSize: '11px', color: 'var(--theme-text-muted)' }}>{`${totalResultados} ${totalResultados === 1 ? 'resultado' : 'resultados'}`}</span>
               <span onClick={() => setBusqueda('')} style={{ fontSize: '11px', color: color, cursor: 'pointer' }}>Limpiar</span>
             </div>
           )}
@@ -531,13 +539,14 @@ export default function MenuPublicoPage() {
               borderRadius: 'var(--theme-radius-image)',
               overflow: 'hidden',
             }}>
-              {categorias.map((cat: any, i: number) => (
+              {/* Solo las que están en pantalla: tocar otra no llevaría a ningún lado. */}
+              {categoriasListado.map((cat: any, i: number) => (
                 <div key={cat.id} onClick={() => { setCategoriaAbierta(null); document.getElementById(cat.id)?.scrollIntoView({ behavior: 'smooth' }) }}
                   style={{
                     padding: '10px 14px',
                     fontSize: '13px',
                     cursor: 'pointer',
-                    borderBottom: i < categorias.length - 1 ? '1px solid var(--theme-border)' : 'none',
+                    borderBottom: i < categoriasListado.length - 1 ? '1px solid var(--theme-border)' : 'none',
                     display: 'flex',
                     justifyContent: 'space-between',
                     color: 'var(--theme-text)',
@@ -584,7 +593,7 @@ export default function MenuPublicoPage() {
               background: mostrarSorpresa ? 'var(--marca-lavado-sutil)' : 'transparent',
             }}>
               <span style={{ fontSize: '13px', color: mostrarSorpresa ? color : 'var(--theme-text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                <Icono icono={Dices} size={18} /> {mostrarSorpresa ? 'Generar otra combinación' : 'Sorpréndeme — ¿No sabes qué pedir?'}
+                <Icono icono={Dices} size={18} /> <span>{mostrarSorpresa ? 'Generar otra combinación' : 'Sorpréndeme — ¿No sabes qué pedir?'}</span>
               </span>
             </div>
           </div>
@@ -642,7 +651,7 @@ export default function MenuPublicoPage() {
                       fontWeight: 500,
                       color: 'var(--theme-text)',
                     }}>
-                      {plato.nombre}{varianteLockedDelDia ? ` · ${varianteLockedDelDia.nombre}` : ''}
+                      {`${plato.nombre}${varianteLockedDelDia ? ` · ${varianteLockedDelDia.nombre}` : ''}`}
                     </div>
                     <div style={{
                       fontSize: '11px',
@@ -661,19 +670,19 @@ export default function MenuPublicoPage() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                           {varianteLockedDelDia ? (
                             <>
-                              <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>${formatoPrecio(varianteLockedDelDia.precio)}</span>
-                              <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>${formatoPrecio(platoDia.precioEspecial)}</span>
+                              <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>{formatoPesos(varianteLockedDelDia.precio)}</span>
+                              <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>{formatoPesos(platoDia.precioEspecial)}</span>
                               <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>Plato del día</span>
                             </>
                           ) : platoTieneVariantes ? (
                             <>
-                              <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--theme-text)' }}>desde ${formatoPrecio(plato.precio)}</span>
+                              <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--theme-text)' }}>{`desde ${formatoPesos(plato.precio)}`}</span>
                               <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>Plato del día</span>
                             </>
                           ) : (
                             <>
-                              <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>${formatoPrecio(plato.precio)}</span>
-                              <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>${formatoPrecio(platoDia.precioEspecial)}</span>
+                              <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>{formatoPesos(plato.precio)}</span>
+                              <span style={{ fontSize: '13px', fontWeight: 500, color: color }}>{formatoPesos(platoDia.precioEspecial)}</span>
                               <span style={{ fontSize: '10px', color: sobreMarca, background: color, padding: '2px 6px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>Plato del día</span>
                             </>
                           )}
@@ -684,7 +693,7 @@ export default function MenuPublicoPage() {
                           fontWeight: 500,
                           color: 'var(--theme-text)',
                         }}>
-                          {plato.variantes && plato.variantes.length > 0 ? 'desde ' : ''}${formatoPrecio(plato.precio)}
+                          {`${plato.variantes && plato.variantes.length > 0 ? 'desde ' : ''}${formatoPesos(plato.precio)}`}
                         </span>
                       )}
                       {plato.variantes && plato.variantes.length > 0
@@ -750,22 +759,23 @@ export default function MenuPublicoPage() {
                     color: 'var(--theme-text-subtle)',
                     marginTop: '4px',
                   }}>
-                    {combo.dias && combo.dias.length > 0 && formatDias(combo.dias, 'full')}
-                    {combo.dias && combo.dias.length > 0 && combo.horario_inicio && combo.horario_fin && ' · '}
-                    {combo.horario_inicio && combo.horario_fin && `${formato12h(combo.horario_inicio)}–${formato12h(combo.horario_fin)}`}
+                    {[
+                      combo.dias && combo.dias.length > 0 && formatDias(combo.dias, 'full'),
+                      combo.horario_inicio && combo.horario_fin && `${formato12h(combo.horario_inicio)}–${formato12h(combo.horario_fin)}`,
+                    ].filter(Boolean).join(' · ')}
                   </div>
                 )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '15px', fontWeight: 500, color: color }}>${formatoPrecio(combo.precio)}</span>
+                    <span style={{ fontSize: '15px', fontWeight: 500, color: color }}>{formatoPesos(combo.precio)}</span>
                     <span style={{
                       fontSize: '12px',
                       color: 'var(--theme-text-subtle)',
                       textDecoration: 'line-through',
                     }}>
-                      ${formatoPrecio(combo.precioIndividual)}
+                      {formatoPesos(combo.precioIndividual)}
                     </span>
-                    <span style={{ fontSize: '11px', color: 'var(--tema-ok)', fontWeight: 500 }}>-${formatoPrecio(combo.precioIndividual - combo.precio)}</span>
+                    <span style={{ fontSize: '11px', color: 'var(--tema-ok)', fontWeight: 500 }}>{`-${formatoPesos(combo.precioIndividual - combo.precio)}`}</span>
                   </div>
                   <div onClick={(e) => e.stopPropagation()}>
                     <QtyControl {...qtyProps(combo.id)} />
@@ -777,7 +787,7 @@ export default function MenuPublicoPage() {
           </div>
         )}
         {/* Modal detalle combo */}
-        {comboDetalle && (
+        {comboAbierto && (
           <ComboDetalleModal
             combo={comboDetalle}
             categorias={categorias}
@@ -807,12 +817,18 @@ export default function MenuPublicoPage() {
             }}>
               {cat.nombre}
             </div>
+            {cat.cerrada && (
+              <div style={{ fontSize: '12px', color: 'var(--theme-text-muted)', marginBottom: '8px' }}>
+                {textoHorario(cat)}
+              </div>
+            )}
             {cat.platos.map((plato: any) => {
               const esEstePlatoElDia = esProPublico && config?.plato_dia_activo && platoDiaVisible && platoDia && platoDia.id === plato.id
               return (
                 <PlatoCard
                   key={plato.id}
                   plato={plato}
+                  cerrado={!!cat.cerrada}
                   esEstePlatoElDia={!!esEstePlatoElDia}
                   platoDia={platoDia}
                   color={color}
@@ -843,7 +859,7 @@ export default function MenuPublicoPage() {
               padding: '12px',
             }}>
               <div style={{ fontSize: '12px', fontWeight: 500, color: 'var(--tema-aviso)', marginBottom: '4px' }}>Algunos platos ya no están disponibles</div>
-              <div style={{ fontSize: '11px', color: 'var(--theme-text-muted)', marginBottom: '8px' }}>Se quitarán de tu pedido: {nombresNoDisponibles.join(', ')}</div>
+              <div style={{ fontSize: '11px', color: 'var(--theme-text-muted)', marginBottom: '8px' }}>{`Se quitarán de tu pedido: ${nombresNoDisponibles.join(', ')}`}</div>
               <div onClick={limpiarNoDisponibles} style={{ fontSize: '12px', color: 'var(--tema-aviso)', fontWeight: 500, cursor: 'pointer' }}>
                 Limpiar platos no disponibles →
               </div>
@@ -852,7 +868,7 @@ export default function MenuPublicoPage() {
         )}
 
         {/* Bandeja flotante */}
-        {totalProductos > 0 && !mostrarPedido && !platoDetalle && (
+        {totalProductos > 0 && !mostrarPedido && !platoAbierto && (
           <BandejaFlotante
             totalProductos={totalProductos}
             itemsPedido={itemsPedido}
@@ -886,13 +902,11 @@ export default function MenuPublicoPage() {
           onEntendido={olvidarQuitados}
         />
         {/* Modal detalle plato (con calificar anidado, ver PlatoDetalleModal) */}
-        {platoDetalle && (() => {
-          const plato = todosLosPlatos.find((p: any) => p.id === platoDetalle.id)
-          if (!plato) return null
-          return (
+        {platoDetalle && platoAbierto && (
             <PlatoDetalleModal
-              plato={plato}
+              plato={platoAbierto}
               modo={platoDetalle.modo}
+              cerrado={detalleCerrado ? textoHorario(categoriaDelDetalle) : ''}
               platoDia={platoDia}
               platoGanador={platoGanador}
               esProPublico={esProPublico}
@@ -912,8 +926,7 @@ export default function MenuPublicoPage() {
               has2x1={has2x1}
               onClose={() => setPlatoDetalle(null)}
             />
-          )
-        })()}
+        )}
 
         {/* Powered by */}
         {!busqueda.trim() && totalProductos === 0 && (

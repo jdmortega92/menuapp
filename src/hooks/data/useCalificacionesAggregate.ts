@@ -12,10 +12,12 @@ export type CalificacionesPorPlato = Record<string, CalificacionAgregada>
 
 async function fetchCalificacionesAggregate(restauranteId: string): Promise<CalificacionesPorPlato> {
   const supabase = createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('calificaciones')
     .select('plato_id, estrellas')
     .eq('restaurante_id', restauranteId)
+  // Con error SWR conserva lo que ya había; devolver {} borraría los contadores.
+  if (error) throw error
 
   const stats: Record<string, { total: number; count: number }> = {}
   if (data) {

@@ -9,7 +9,7 @@ import CalificarModal from '@/components/menu-publico/CalificarModal'
 import { createClient } from '@/lib/supabase-browser'
 import { makeCartKey } from '@/lib/cart'
 import { fechaColombia } from '@/lib/fechas'
-import { formatoPrecio } from '@/lib/precio'
+import { formatoPesos } from '@/lib/precio'
 import { getSessionId } from '@/lib/analytics'
 import { textoSobre } from '@/lib/temaColor'
 
@@ -23,6 +23,7 @@ import { textoSobre } from '@/lib/temaColor'
 export default function PlatoDetalleModal({
   plato,
   modo,
+  cerrado,
   platoDia,
   platoGanador,
   esProPublico,
@@ -44,6 +45,9 @@ export default function PlatoDetalleModal({
 }: {
   plato: any
   modo: 'normal' | 'ganador' | 'platoDia'
+  /** Su categoría cerró con el detalle abierto: el horario, en vez de "Agregar".
+   *  Vacío = se puede pedir. */
+  cerrado: string
   platoDia: any
   platoGanador: any
   esProPublico: boolean
@@ -67,6 +71,8 @@ export default function PlatoDetalleModal({
 }) {
   const [varianteSeleccionadaId, setVarianteSeleccionadaId] = useState<string | null>(null)
   const [resenasReales, setResenasReales] = useState<any[]>([])
+  /** Todas las del plato; en pantalla se cargan hasta 50. null = aún no se sabe. */
+  const [totalResenas, setTotalResenas] = useState<number | null>(null)
   const [mostrarTodasResenas, setMostrarTodasResenas] = useState(false)
   const [platoCalificar, setPlatoCalificar] = useState<string | null>(null)
 
@@ -74,6 +80,7 @@ export default function PlatoDetalleModal({
   // keyed en platoDetalle: el mount-por-apertura preserva el una-vez-por-open).
   useEffect(() => {
     setResenasReales([])
+    setTotalResenas(null)
     setMostrarTodasResenas(false) // Resetear al abrir otro plato
     // Registrar vista del plato
     const supabaseVista = createClient()
@@ -85,17 +92,23 @@ export default function PlatoDetalleModal({
     }).then(({ error }: any) => {
 
     })
-    const supabase = createClient()
-    supabase.from('calificaciones')
-      .select('*')
+    cargarResenas()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plato.id, restauranteId])
+
+  function cargarResenas() {
+    createClient().from('calificaciones')
+      .select('*', { count: 'exact' })
       .eq('plato_id', plato.id)
       .order('created_at', { ascending: false })
       .limit(50)
-      .then(({ data }: any) => {
-        if (data) setResenasReales(data)
-        else setResenasReales([])
+      .then(({ data, count }: any) => {
+        // Si falla, no pisar la reseña que el comensal acaba de dejar.
+        if (!data) return
+        setResenasReales(data)
+        setTotalResenas(count)
       })
-  }, [plato.id, restauranteId])
+  }
 
   // F8.4 — al abrir el detalle, preseleccionar la primera variante (orden ASC) o limpiar
   useEffect(() => {
@@ -207,7 +220,7 @@ export default function PlatoDetalleModal({
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
               <span style={{ color: 'var(--tema-rating)', display: 'inline-flex', alignItems: 'center' }}><Icono icono={Star} size={13} fill="currentColor" /></span>
               <span style={{ fontSize: '14px', fontWeight: 500, color: 'var(--theme-text)' }}>{plato.estrellas}</span>
-              <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)' }}>({plato.resenas})</span>
+              <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)' }}>{`(${plato.resenas})`}</span>
             </div>
           )}
         </div>
@@ -262,9 +275,9 @@ export default function PlatoDetalleModal({
                       const pd = Math.round(v.precio * (1 - dVar / 100))
                       return (
                         <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>${formatoPrecio(v.precio)}</span>
-                          <span style={{ fontSize: '14px', fontWeight: 600, color: color }}>${formatoPrecio(pd)}</span>
-                          <span style={{ fontSize: '10px', color: color, fontWeight: 500 }}>{dVar}% OFF</span>
+                          <span style={{ fontSize: '12px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>{formatoPesos(v.precio)}</span>
+                          <span style={{ fontSize: '14px', fontWeight: 600, color: color }}>{formatoPesos(pd)}</span>
+                          <span style={{ fontSize: '10px', color: color, fontWeight: 500 }}>{`${dVar}% OFF`}</span>
                         </span>
                       )
                     }
@@ -274,14 +287,14 @@ export default function PlatoDetalleModal({
                     if (is2x1Var) {
                       return (
                         <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--theme-text)' }}>${formatoPrecio(v.precio)}</span>
+                          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--theme-text)' }}>{formatoPesos(v.precio)}</span>
                           <span style={{ fontSize: '10px', color: color, fontWeight: 500 }}>2x1</span>
                         </span>
                       )
                     }
                     return (
                       <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--theme-text)' }}>
-                        ${formatoPrecio(v.precio)}
+                        {formatoPesos(v.precio)}
                       </span>
                     )
                   })()}
@@ -302,14 +315,14 @@ export default function PlatoDetalleModal({
                   color: 'var(--theme-text-subtle)',
                   textDecoration: 'line-through',
                 }}>
-                  ${formatoPrecio(varianteActual.precio)}
+                  {formatoPesos(varianteActual.precio)}
                 </span>
                 <span style={{
                   fontSize: '22px',
                   fontWeight: 500,
                   color: color,
                 }}>
-                  ${formatoPrecio(platoDia.precioEspecial)}
+                  {formatoPesos(platoDia.precioEspecial)}
                 </span>
                 <span style={{
                   fontSize: '10px',
@@ -334,9 +347,9 @@ export default function PlatoDetalleModal({
               const pd = Math.round(base * (1 - dSel / 100))
               return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-                  <span style={{ fontSize: '16px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>${formatoPrecio(base)}</span>
-                  <span style={{ fontSize: '22px', fontWeight: 500, color: color }}>${formatoPrecio(pd)}</span>
-                  <span style={{ fontSize: '10px', color: textoSobre(color), background: color, padding: '3px 8px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>{dSel}% OFF</span>
+                  <span style={{ fontSize: '16px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>{formatoPesos(base)}</span>
+                  <span style={{ fontSize: '22px', fontWeight: 500, color: color }}>{formatoPesos(pd)}</span>
+                  <span style={{ fontSize: '10px', color: textoSobre(color), background: color, padding: '3px 8px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>{`${dSel}% OFF`}</span>
                 </div>
               )
             }
@@ -345,7 +358,7 @@ export default function PlatoDetalleModal({
             if (sel2x1) {
               return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-                  <span style={{ fontSize: '22px', fontWeight: 500, color: 'var(--theme-text)' }}>${formatoPrecio(base)}</span>
+                  <span style={{ fontSize: '22px', fontWeight: 500, color: 'var(--theme-text)' }}>{formatoPesos(base)}</span>
                   <span style={{ fontSize: '10px', color: textoSobre(color), background: color, padding: '3px 8px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>2x1</span>
                   <span style={{ fontSize: '11px', color: color, fontWeight: 500 }}>Lleva 2, paga 1</span>
                 </div>
@@ -358,7 +371,7 @@ export default function PlatoDetalleModal({
                 marginBottom: '16px',
                 color: 'var(--theme-text)',
               }}>
-                ${formatoPrecio(base)}
+                {formatoPesos(base)}
               </div>
             )
           }
@@ -370,14 +383,14 @@ export default function PlatoDetalleModal({
                   color: 'var(--theme-text-subtle)',
                   textDecoration: 'line-through',
                 }}>
-                  ${formatoPrecio(platoDia.precio)}
+                  {formatoPesos(platoDia.precio)}
                 </span>
                 <span style={{
                   fontSize: '22px',
                   fontWeight: 500,
                   color: color,
                 }}>
-                  ${formatoPrecio(platoDia.precioEspecial)}
+                  {formatoPesos(platoDia.precioEspecial)}
                 </span>
                 <span style={{
                   fontSize: '10px',
@@ -400,9 +413,9 @@ export default function PlatoDetalleModal({
               const pd = Math.round(plato.precio * (1 - dNo / 100))
               return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-                  <span style={{ fontSize: '16px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>${formatoPrecio(plato.precio)}</span>
-                  <span style={{ fontSize: '22px', fontWeight: 500, color: color }}>${formatoPrecio(pd)}</span>
-                  <span style={{ fontSize: '10px', color: textoSobre(color), background: color, padding: '3px 8px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>{dNo}% OFF</span>
+                  <span style={{ fontSize: '16px', color: 'var(--theme-text-subtle)', textDecoration: 'line-through' }}>{formatoPesos(plato.precio)}</span>
+                  <span style={{ fontSize: '22px', fontWeight: 500, color: color }}>{formatoPesos(pd)}</span>
+                  <span style={{ fontSize: '10px', color: textoSobre(color), background: color, padding: '3px 8px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>{`${dNo}% OFF`}</span>
                 </div>
               )
             }
@@ -410,7 +423,7 @@ export default function PlatoDetalleModal({
             if (has2x1(plato.id, null)) {
               return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-                  <span style={{ fontSize: '22px', fontWeight: 500, color: 'var(--theme-text)' }}>${formatoPrecio(plato.precio)}</span>
+                  <span style={{ fontSize: '22px', fontWeight: 500, color: 'var(--theme-text)' }}>{formatoPesos(plato.precio)}</span>
                   <span style={{ fontSize: '10px', color: textoSobre(color), background: color, padding: '3px 8px', borderRadius: 'var(--theme-radius-chip)', fontWeight: 500 }}>2x1</span>
                   <span style={{ fontSize: '11px', color: color, fontWeight: 500 }}>Lleva 2, paga 1</span>
                 </div>
@@ -424,7 +437,7 @@ export default function PlatoDetalleModal({
               marginBottom: '16px',
               color: 'var(--theme-text)',
             }}>
-              ${formatoPrecio(plato.precio)}
+              {formatoPesos(plato.precio)}
             </div>
           )
         })()}
@@ -438,7 +451,7 @@ export default function PlatoDetalleModal({
               marginBottom: '10px',
               color: 'var(--theme-text)',
             }}>
-              Reseñas {resenasReales.length > 0 ? `(${resenasReales.length})` : ''}
+              {totalResenas ? `Reseñas (${totalResenas})` : 'Reseñas'}
             </div>
             {resenasReales.length > 0 ? (
               <>
@@ -547,6 +560,9 @@ export default function PlatoDetalleModal({
             por debajo. Los márgenes negativos la estiran sobre el padding del
             contenedor (20px a los lados, 16px abajo) para que no se vea texto
             asomando por los bordes. */}
+        {cerrado ? (
+          <div role="status" style={{ padding: '14px 0', textAlign: 'center', fontSize: '13px', color: 'var(--theme-text-muted)' }}>{cerrado}</div>
+        ) : (
         <div style={{
           display: 'flex',
           gap: '12px',
@@ -611,17 +627,17 @@ export default function PlatoDetalleModal({
             const pct = effDiscount(plato.id, varianteSeleccionadaId ?? null)
             let label: string
             if (esPlatoDelDiaPrecio && platoDia) {
-              label = `Agregar $${formatoPrecio(cantidadMostrar * platoDia.precioEspecial)}`
+              label = `Agregar ${formatoPesos(cantidadMostrar * platoDia.precioEspecial)}`
             } else if (pct > 0) {
               const precioDesc = Math.round(base * (1 - pct / 100))
-              label = `Agregar $${formatoPrecio(cantidadMostrar * precioDesc)}`
+              label = `Agregar ${formatoPesos(cantidadMostrar * precioDesc)}`
             } else if (has2x1(plato.id, varianteSeleccionadaId ?? null)) {
               // 2x1: precio plano (lo que se paga por las 2 unidades que entran en
               // el primer add) + sufijo. NO multiplicar por cantidadMostrar (sobre-
               // estimaría si ya hay qty 2/4 en el carrito).
-              label = `Agregar $${formatoPrecio(base)} · 2x1`
+              label = `Agregar ${formatoPesos(base)} · 2x1`
             } else {
-              label = `Agregar $${formatoPrecio(cantidadMostrar * base)}`
+              label = `Agregar ${formatoPesos(cantidadMostrar * base)}`
             }
             return (
               <div onClick={() => {
@@ -646,6 +662,7 @@ export default function PlatoDetalleModal({
             )
           })()}
         </div>
+        )}
       </div>
     </Modal>
 
@@ -661,7 +678,11 @@ export default function PlatoDetalleModal({
         themeClass={themeClass}
         themeStyle={themeStyle}
         onClose={() => setPlatoCalificar(null)}
-        onResenaCreada={(resena) => setResenasReales(prev => [resena, ...prev].slice(0, 5))}
+        onResenaCreada={(resena) => {
+          setResenasReales(prev => [resena, ...prev])
+          setTotalResenas(prev => prev === null ? null : prev + 1)
+          cargarResenas() // lo que de verdad quedó en la base
+        }}
       />
     )}
     </>

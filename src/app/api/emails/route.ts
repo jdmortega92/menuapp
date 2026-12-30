@@ -3,6 +3,8 @@ import { createClient } from '@/lib/supabase-server'
 import { enviarEmail } from '@/lib/email/sender'
 import { bienvenida } from '@/lib/email/templates/bienvenida'
 import { cambioPlan } from '@/lib/email/templates/cambioPlan'
+import { fechaColombia } from '@/lib/fechas'
+import { finDeGracia } from '@/lib/limiteGratis'
 
 // F3: correos transaccionales (bienvenida y cambio de plan) vía Resend.
 // El body solo trae el tipo (y los planes para el copy de cambio_plan);
@@ -69,7 +71,7 @@ export async function POST(request: Request) {
 
   const { data: rest, error: restError } = await supabase
     .from('restaurantes')
-    .select('id, nombre, bienvenida_enviada')
+    .select('id, nombre, bienvenida_enviada, fue_pago, plan_expira')
     .eq('usuario_id', user.id)
     .maybeSingle()
 
@@ -113,6 +115,9 @@ export async function POST(request: Request) {
       periodo_nuevo: periodo_nuevo as string | undefined,
       periodo_anterior: periodo_anterior as string | undefined,
       fecha_cambio: fecha_cambio as string | undefined,
+      fue_pago: !!rest.fue_pago,
+      // La gracia que habrá el día del cambio (hoy, si es inmediato), según la fila.
+      gracia_hasta: finDeGracia({ ...rest, plan: plan_nuevo as string }, (fecha_cambio as string | undefined) ?? fechaColombia()),
     }),
   })
   if (sendError) {

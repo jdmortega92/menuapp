@@ -55,6 +55,19 @@ export function fechaLargaColombia(valor: string | Date): string {
   return `${dia} de ${nombreMes} de ${ano}`
 }
 
+const bogotaHmFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/Bogota',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+// Hora del reloj en Colombia, 'HH:MM' de 24 horas (medianoche = '00:00').
+export function horaColombia(d: Date = new Date()): string {
+  const parts = bogotaHmFmt.formatToParts(d)
+  return `${parts.find((p) => p.type === 'hour')!.value}:${parts.find((p) => p.type === 'minute')!.value}`
+}
+
 // Código de día ('dom'…'sab') de "hoy" en Colombia. Derivado de la MISMA fecha COT que
 // fechaColombia: el día de la semana de esa fecha calendario (getUTCDay sobre su
 // medianoche UTC → índice 0=dom..6=sab). `d` es inyectable (default new Date()) para

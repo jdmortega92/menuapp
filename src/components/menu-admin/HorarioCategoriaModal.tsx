@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Check } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import { useCierreDiferido } from '@/hooks/useCierreDiferido'
 import { createClient } from '@/lib/supabase-browser'
 import Modal from '@/components/ui/Modal'
 import TimePicker from '@/components/ui/TimePicker'
@@ -38,18 +39,28 @@ function HorarioCategoriaModal({
   const [fin, setFin] = useState(finInicial)
   const [guardando, setGuardando] = useState(false)
   const [guardado, setGuardado] = useState(false)
+  const [fallo, setFallo] = useState(false)
+  const cerrarLuego = useCierreDiferido(onClose)
 
   async function guardar() {
+    setFallo(false)
     setGuardando(true)
     const supabase = createClient()
-    await supabase.from('categorias').update({
+    // .select: con la sesión vencida la base no da error, solo cambia cero filas.
+    const { data, error } = await supabase.from('categorias').update({
       hora_inicio: inicio || null,
       hora_fin: fin || null,
-    }).eq('id', catId)
+    }).eq('id', catId).select('id')
+    if (error || !data?.length) {
+      console.error('Error al guardar el horario de la categoría:', error)
+      setGuardando(false)
+      setFallo(true)
+      return
+    }
     await mutateCategoriasYPlatos()
     setGuardando(false)
     setGuardado(true)
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
   }
 
   const avisoHorario = inicio && fin ? afectados : []
@@ -104,8 +115,13 @@ function HorarioCategoriaModal({
         </div>
       )}
 
+      {fallo && (
+        <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '8px' }}>
+          No pudimos guardar el horario. Revisa tu conexión e intenta de nuevo.
+        </div>
+      )}
       <div style={{ display: 'flex', gap: '8px' }}>
-        <Boton onClick={guardar} disabled={guardando} style={{ flex: 1 }}>
+        <Boton onClick={guardar} disabled={guardando || guardado} style={{ flex: 1 }}>
           {guardando ? 'Guardando...' : guardado ? <><Icono icono={Check} size={14} /> Guardado</> : 'Guardar'}
         </Boton>
         <Boton variante="secundario" onClick={() => { setInicio(''); setFin('') }}>

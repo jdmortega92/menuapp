@@ -498,8 +498,70 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 
 ## Items
 
-### CIERRE 8 - Eliminar la cuenta de verdad y textos legales - EN CURSO
-- **Estado**: codigo y texto de /legal listos el 2026-12-30. Julian probo las dos migraciones y sus probes en un Postgres vacio: todo pasa. Falta correrlas en produccion, el deploy y el smoke.
+### CIERRE 8b-3 - Pulido antes de los pilotos - EN CURSO
+- **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Va en el MISMO commit que 8b y 8b-2 y no trae migraciones. Smoke manual pasado (gracia, limite, reordenar, pedido abierto, traduccion simulada, volver a Pro); los tres arreglos que salieron de el estan abajo.
+- **Hecho**:
+  - Abierto o cerrado: una sola regla (lib/horarioRestaurante), en hora de Colombia, para el encabezado del menu y la presentacion. Un horario que pasa de medianoche sigue abierto de madrugada. Cerrado dice cuando abre.
+  - Si todas las categorias estan fuera de su horario, cualquier plan las muestra cerradas, con su horario. Nunca un menu en blanco. Con una abierta que tenga platos, las cerradas se ocultan como siempre.
+  - Calificar: agradece solo si se guardo, conserva lo escrito si falla y un doble toque guarda una sola resena. El contador muestra el total real, no solo las cargadas.
+  - Panel: horario y nombre de categoria, editar plato y activar un plato con variantes ya no dicen "Guardado" si fallo. Reintentar no duplica variantes.
+  - El cierre automatico de un formulario ya no cierra otro que se abrio despues (hooks/useCierreDiferido). Pendiente el mismo cambio en ComboForm, PromoForm, PlatoDelDiaForm y PlatoGanadorForm.
+  - Con una busqueda en /menu las flechas quedan desactivadas de verdad.
+  - Textos de los planes: Gratis dice "Hasta 5 fotos", incluye "Agotado en tiempo real" y todos dicen "Codigo QR". usePlan borrado (nadie lo usaba).
+  - Del smoke: una categoria sin platos no muestra su titulo en ningun plan, ni sale en el desplegable (que ahora lista solo lo que esta en pantalla). "Ver menu" abre el menu arriba. El buscador dice "1 resultado".
+  - Anotado por el revisor, sin arreglar porque ya estaba antes:
+    - Registro con correo: si el nombre ya esta en uso, la cuenta ya quedo creada y reintentar con otro nombre vuelve a llamar signUp (registro/page.tsx). Puede dejar a la persona sin salida. Revisar antes de los pilotos.
+    - useHorarios ignora el error de lectura: el estado abierto o cerrado puede desaparecer sin aviso.
+    - Un horario de 12:00 a.m. a 12:00 a.m. cuenta como "no abre". Para 24 horas hay que poner 12:00 a.m. a 11:59 p.m.
+  - components/menu-publico/traductor.test.ts falla si dos textos quedan como hermanos en el menu publico.
+
+### CIERRE 8b-2 - Limite del plan Gratis - EN CURSO
+- **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Mismo commit que 8b.
+- **Hecho**:
+  - En Gratis los clientes ven 1 categoria (la primera con platos) y sus primeros 10 platos. El dueno elige cuales con las flechas. Nada se borra: al pagar, todo vuelve.
+  - 5 dias de gracia al vencer un plan pago, con aviso en /menu y dashboard y correo nuevo.
+  - No se puede crear por encima del limite desde el panel. A proposito NO hay trigger en la base.
+  - Los platos ocultos siguen siendo legibles por la API. Aceptado: es informacion del menu, no personal.
+  - Mover renumera, y dos platos o categorias con el mismo numero ya no cambian de lugar solos.
+
+### CIERRE 8b - Menu publico sin datos privados y a prueba de traductor - EN CURSO
+- **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Las dos migraciones pasaron en una replica de las politicas de produccion. La A ya corrio en produccion; falta la B.
+- **ORDEN DE DESPLIEGUE**:
+  - 1. Migracion A, 20261231000000_menu_publico_por_slug.sql, ANTES del deploy. HECHO.
+  - 2. Deploy.
+  - 3. Migracion B, 20261231000001_restaurantes_sin_lectura_publica.sql, AL DIA SIGUIENTE. Antes rompe las pestanas que sigan con el codigo viejo.
+  - Para volver atras: primero devolver las politicas de lectura, despues el codigo.
+- **Hecho**:
+  - El menu publico lee el restaurante con la funcion menu_publico_por_slug, sin dueno, vencimiento ni renovacion. Cierra ID-3 cuando corra la migracion B.
+  - Cada texto que cambia va como un solo string en su elemento: el traductor de Chrome ya no puede tumbar la pagina ni dejar totales viejos.
+  - Confirmado: el registro nunca mira si un slug esta libre leyendo restaurantes. Inserta y detecta el choque por la restriccion de la base, asi que la migracion B no lo afecta.
+
+### ETAPAS PENDIENTES DESPUES DE 8b
+- **Orden**: las etapas 1 y 2 tienen que estar en produccion antes de la 3. El freno se suelta para todos solo si la 3 sale bien.
+- **Etapa 1, arreglos de pagos** (de la investigacion del 2026-12-30):
+  - ALTA: el vencimiento no mira si hay un cobro INICIADO o en REVISION. El plan se cae en E+1; si el cobro se aprueba tarde, queda cobrado y sin plan, y el pago a mano bloqueado. Propuesta: mantener el plan activo hasta 7 dias.
+  - ALTA: una fila en REVISION solo se resuelve con SQL (5c).
+  - ALTA: llaves de produccion y URL de eventos de Wompi sin confirmar.
+  - ALTA: se manda recurrent: true con Nequi (wompiApi.ts:312) y Wompi solo lo documenta para tarjetas. Puede explicar el rechazo en sandbox; sin probar.
+  - MEDIA: un correo que Resend rechaza cuenta como enviado en el cron y en cobroFallido. Resend devuelve el error, no lo lanza, y notificaciones.ts lo deja pasar. Sigue igual despues de 8b-2.
+  - MEDIA: el dueno no ve que su cobro esta en INICIADO o REVISION; la pagina sigue diciendo "Se renueva el".
+  - MEDIA: borrar y volver a guardar el Nequi pierde la marca de que el periodo ya se cobro.
+  - MEDIA: el metodo queda AVAILABLE sin mirar el estado que devolvio Wompi; si se pierde el aviso de Nequi nadie vuelve a preguntar; un PENDING nunca vence (D-MED-3).
+  - MEDIA: quien cancela pierde el plan un dia antes (suscripciones.ts:29-35), contra lo que dice /legal 7.
+  - MEDIA: cambioPlan.ts dice "desde tu proximo cobro sera anual" aunque no haya proximo cobro.
+  - BAJA: MetodoPago.tsx:325 promete renovacion con la casilla apagada, una vez suelto el freno. D-MED-2: no se revisa la antiguedad del evento, aunque repetirlo no aplica nada dos veces. C-11: el mes de la factura es el de la fecha de pago. D-HIGH-3: queda un hueco chico, un enlace abierto hasta 30 minutos antes del cron o un PSE lento. C-4: la pantalla de cobro fallido nunca se ha visto a mano.
+  - SIN REVISAR A FONDO: D-MED-1, D-MED-4 y C-10. N2, N4 y N15 no estan definidos como hallazgos de pagos en ningun documento.
+  - Antes de cobrar de verdad: NIT, direccion y telefono en /legal.
+  - Pago a mano aprobado, el webhook nunca llega y la persona cierra la pestana: el checkout no guarda ningun registro, asi que nada lo nota.
+- **Etapa 2**: correo 5 dias antes de vencer, con y sin renovacion. Hoy no se avisa nada antes, ni en el plan anual.
+- **Etapa 3**: primer cobro real en UN solo restaurante: el freno acepta true o el id de ese restaurante.
+- **Etapa 4**: invitacion a activar la renovacion justo despues de pagar, en una sola hoja y una aprobacion en Nequi.
+- **Etapa 5**: renovacion automatica con tarjeta.
+- **Etapa 6**: DaviPlata y Bancolombia.
+- **Aparte de pagos**: cualquiera puede insertar calificaciones, pedidos y visitas de cualquier restaurante, sin limite (INSERT publico, ID-5). Infla las estadisticas y las estrellas.
+
+### CIERRE 8 - Eliminar la cuenta de verdad y textos legales - CLOSED
+- **Closed**: 2026-12-30, commit 7447fd6. Las dos migraciones ya corridas en produccion. Smoke de produccion pasado.
 - **ORDEN DE DESPLIEGUE**: 20261230000000 ANTES del deploy; 20261230000001 DESPUES.
 - **Hecho**:
   - POST /api/cuenta/eliminar reemplaza el borrado desde el navegador. Una funcion SQL archiva y borra en UNA transaccion; despues se borran las fotos y el usuario de Auth. Responde ok solo si todo termino, y se puede reintentar.
@@ -521,11 +583,11 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 - **Pendiente**:
   - BL.44 (correo de confirmacion) queda fuera a proposito.
   - Cierre 12: borrar las cuentas de prueba, ahora con esta ruta.
-  - Los limites del plan Gratis (10 platos, 1 categoria) no se aplican en ningun lado. Cierre propio antes de abrir el registro.
-  - El plan, su vencimiento y la renovacion de cada restaurante son legibles por cualquiera (ID-3). Mismo cierre.
+  - Los limites del plan Gratis (10 platos, 1 categoria) no se aplican en ningun lado. -> CIERRE 8b-2.
+  - El plan, su vencimiento y la renovacion de cada restaurante son legibles por cualquiera (ID-3). -> CIERRE 8b.
   - MetodoPago.tsx:325 habla de renovacion con el interruptor apagado (5c). cambioPlan.ts:79 dice "proximo cobro" (cierre 10).
   - Antes de cobrar de verdad: NIT, direccion de notificaciones y telefono en /legal.
-  - Menu publico traducido por el navegador: puede caerse o dejar cantidades y totales viejos (BandejaFlotante.tsx:35 y 54, PlatoDetalleModal.tsx:294-430, PlatoCard.tsx:85 y 102-184, PedidoModal.tsx:134-136, 172 y 199, slug/page.tsx:645). Arreglo: cada texto variable como un solo string dentro de su elemento.
+  - Menu publico traducido por el navegador: puede caerse o dejar cantidades y totales viejos (BandejaFlotante.tsx:35 y 54, PlatoDetalleModal.tsx:294-430, PlatoCard.tsx:85 y 102-184, PedidoModal.tsx:134-136, 172 y 199, slug/page.tsx:645). -> CIERRE 8b.
 
 ### CIERRE 6b - Pagos blindados antes de cobrar de verdad - CLOSED
 - **Closed**: 2026-12-29. Migraciones 20261229000000 y 20261229000001 ya corridas en produccion.
@@ -1089,13 +1151,14 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 - **Acceptance criteria**: el registro captura y persiste el ?ref=; el webhook otorga el premio en la primera compra real del invitado sumando al plan_expira del referidor, idempotente y con las 5 decisiones de arriba resueltas; la lista de /referidos se puebla de verdad; y solo entonces se descomentan los dos call sites.
 - **Priority**: 🟡 (no hay bug activo mientras este desenlazado — la urgencia era la promesa visible, ya retirada; retomar cuando el crecimiento por referidos sea prioridad de negocio).
 
-### BL.43 🔴 eliminarCuenta no borra de verdad — cuenta fantasma revive — RESUELTO EN CODIGO por CIERRE 8 (falta desplegar)
+### BL.43 🔴 eliminarCuenta no borra de verdad — cuenta fantasma revive — CLOSED por CIERRE 8
 - **Found**: 2026-07-26 (investigacion previa a idea de email de borrado). src/app/config/page.tsx:294-333 eliminarCuenta() borra 15 tablas del restaurante con el cliente del navegador pero NO borra el registro de auth.users (requiere admin.deleteUser con service role, inexistente hoy). Resultado: tras "eliminar la cuenta" el email SIGUE registrado y puede volver a loguearse, cayendo en una cuenta sin restaurante.
 - **Gaps adicionales**: (a) cero manejo de error — ninguno de los 15 delete() se inspecciona; un fallo a mitad deja datos huerfanos, sin rollback y sin aviso al usuario; (b) Supabase Storage intacto — logos y fotos subidas quedan huerfanas ocupando espacio.
 - **Acoplado a F4.a-2**: el arreglo correcto necesita lib/supabase-admin.ts (service role), que F4.a-2 introduce. Parchear antes seria trabajo tirado. ARREGLAR JUNTO A F4.a-2.
 - **Priority**: 🔴 (datos/seguridad: la eliminacion de cuenta no cumple lo que promete).
 
-### BL.44 🟡 Email de confirmacion al eliminar cuenta — BLOQUEADO por BL.43
+### BL.44 🟡 Email de confirmacion al eliminar cuenta — ya no bloqueado
+- **Actualizado**: 2026-12-30. CIERRE 8 cerro BL.43: el borrado ya borra de verdad, asi que el correo diria la verdad. Sigue pendiente.
 - **Found**: 2026-07-26. Idea de Julian. eliminarCuenta() hoy es silencioso (cero llamadas a /api/emails). Un email "tu cuenta fue eliminada" seria MENTIR mientras BL.43 este abierto (el borrado no borra). Implementar SOLO despues de BL.43.
 - **Priority**: 🟡.
 

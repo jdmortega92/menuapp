@@ -33,8 +33,6 @@ export function useMenuVisibility({
   busqueda: string
   ahora: Date
 }) {
-  const horaActual = `${ahora.getHours().toString().padStart(2, '0')}:${ahora.getMinutes().toString().padStart(2, '0')}`
-
   // Las categorías con horario configurado siempre respetan su ventana,
   // independientemente del antiguo toggle global.
   const categoriasPorHorario = categorias.filter((cat: any) =>
@@ -84,9 +82,17 @@ export function useMenuVisibility({
   // ambas abiertas, plan, toggle, busqueda) vive en lib/sorprendeme y la aplica
   // la pagina con categoriasPorHorario (CIERRE P1).
 
-  const categoriasFiltradas = busqueda.trim()
-    ? categoriasPorHorario.map((cat: any) => ({ ...cat, platos: cat.platos.filter((p: any) => p.nombre.toLowerCase().includes(busqueda.toLowerCase()) || p.descripcion?.toLowerCase().includes(busqueda.toLowerCase())) })).filter((cat: any) => cat.platos.length > 0)
+  // Nunca un menú en blanco (CIERRE 8b-3): si ninguna categoría abierta tiene
+  // platos, se LISTAN todas, las cerradas marcadas `cerrada` (se leen con su
+  // horario, no se piden). Cubre también la única categoría del plan Gratis.
+  const hayAlgoAbierto = categoriasPorHorario.some((cat: any) => cat.platos.length > 0)
+  const categoriasListables = !hayAlgoAbierto
+    ? categorias.map((cat: any) => categoriasPorHorario.includes(cat) ? cat : { ...cat, cerrada: true })
     : categoriasPorHorario
+
+  const categoriasFiltradas = busqueda.trim()
+    ? categoriasListables.map((cat: any) => ({ ...cat, platos: cat.platos.filter((p: any) => p.nombre.toLowerCase().includes(busqueda.toLowerCase()) || p.descripcion?.toLowerCase().includes(busqueda.toLowerCase())) })).filter((cat: any) => cat.platos.length > 0)
+    : categoriasListables
 
   // F8.7 — Hide platos that are currently being shown as featured (plato del día / ganador)
   // from the regular listing. Gated on the SAME visibility condition as the featured cards
@@ -99,14 +105,12 @@ export function useMenuVisibility({
   if (esProPublico && config?.plato_ganador_activo && platoGanadorVisible && !busqueda.trim() && platoGanador) {
     idsOcultarEnListado.add(platoGanador.id)
   }
-  const categoriasListado = idsOcultarEnListado.size > 0
-    ? categoriasFiltradas
-        .map((cat: any) => ({ ...cat, platos: cat.platos.filter((p: any) => !idsOcultarEnListado.has(p.id)) }))
-        .filter((cat: any) => cat.platos.length > 0)
-    : categoriasFiltradas
+  // Una categoría sin platos que listar no muestra su título, en ningún plan.
+  const categoriasListado = categoriasFiltradas
+    .map((cat: any) => ({ ...cat, platos: cat.platos.filter((p: any) => !idsOcultarEnListado.has(p.id)) }))
+    .filter((cat: any) => cat.platos.length > 0)
 
   return {
-    horaActual,
     categoriasPorHorario,
     estadoMenu,
     combosVisibles,

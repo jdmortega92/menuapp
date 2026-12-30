@@ -5,7 +5,7 @@ import { Clock } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import QtyControl from '@/components/menu-publico/QtyControl'
 import { makeCartKey } from '@/lib/cart'
-import { formatoPrecio } from '@/lib/precio'
+import { formatoPesos } from '@/lib/precio'
 import { formato12h } from '@/lib/time'
 
 // Tarjeta destacada del Plato del Día. El gate de visibilidad (Pro + activo +
@@ -45,7 +45,7 @@ export default function PlatoDiaHero({
           <span style={{ fontSize: '11px', fontWeight: 500, color: color, display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Icono icono={Clock} size={12} /> PLATO DEL DÍA</span>
           {platoDia.horaInicio && platoDia.horaFin && (
             <span style={{ fontSize: '10px', color: 'var(--theme-text-subtle)' }}>
-              {formato12h(platoDia.horaInicio)} — {formato12h(platoDia.horaFin)}
+              {`${formato12h(platoDia.horaInicio)} — ${formato12h(platoDia.horaFin)}`}
             </span>
           )}
         </div>
@@ -56,7 +56,7 @@ export default function PlatoDiaHero({
               fontWeight: 500,
               color: 'var(--theme-text)',
             }}>
-              {platoDia.nombre}{varianteLocked ? ` · ${varianteLocked.nombre}` : ''}
+              {`${platoDia.nombre}${varianteLocked ? ` · ${varianteLocked.nombre}` : ''}`}
             </div>
             <div style={{
               fontSize: '11px',
@@ -80,12 +80,12 @@ export default function PlatoDiaHero({
                       color: 'var(--theme-text-subtle)',
                       textDecoration: 'line-through',
                     }}>
-                      ${formatoPrecio(varianteLocked.precio)}
+                      {formatoPesos(varianteLocked.precio)}
                     </span>
-                    <span style={{ fontSize: '14px', fontWeight: 500, color: color }}>${formatoPrecio(platoDia.precioEspecial)}</span>
+                    <span style={{ fontSize: '14px', fontWeight: 500, color: color }}>{formatoPesos(platoDia.precioEspecial)}</span>
                   </>
                 ) : platoDiaTieneVariantes ? (
-                  <span style={{ fontSize: '14px', fontWeight: 500, color: color }}>desde ${formatoPrecio(platoDia.precio)}</span>
+                  <span style={{ fontSize: '14px', fontWeight: 500, color: color }}>{`desde ${formatoPesos(platoDia.precio)}`}</span>
                 ) : (
                   <>
                     <span style={{
@@ -93,9 +93,9 @@ export default function PlatoDiaHero({
                       color: 'var(--theme-text-subtle)',
                       textDecoration: 'line-through',
                     }}>
-                      ${formatoPrecio(platoDia.precio)}
+                      {formatoPesos(platoDia.precio)}
                     </span>
-                    <span style={{ fontSize: '14px', fontWeight: 500, color: color }}>${formatoPrecio(platoDia.precioEspecial)}</span>
+                    <span style={{ fontSize: '14px', fontWeight: 500, color: color }}>{formatoPesos(platoDia.precioEspecial)}</span>
                   </>
                 )}
               </div>

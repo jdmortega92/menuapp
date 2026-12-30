@@ -1,6 +1,6 @@
 'use client'
 
-import { formatoPrecio } from '@/lib/precio'
+import { formatoPesos } from '@/lib/precio'
 
 // Bandeja flotante "Ver pedido" del menú público. Se renderiza incondicional:
 // el gate de visibilidad (totalProductos > 0 && !mostrarPedido && !platoDetalle)
@@ -32,7 +32,7 @@ export default function BandejaFlotante({ totalProductos, itemsPedido, totalPedi
       gap: '12px',
     }}>
       <div style={{ color: 'var(--theme-bg)', flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: '14px', fontWeight: 500 }}>{totalProductos} producto{totalProductos > 1 ? 's' : ''}</div>
+        <div style={{ fontSize: '14px', fontWeight: 500 }}>{`${totalProductos} ${totalProductos === 1 ? 'producto' : 'productos'}`}</div>
         <div style={{
           fontSize: '10px',
           opacity: 0.6,
@@ -51,7 +51,7 @@ export default function BandejaFlotante({ totalProductos, itemsPedido, totalPedi
         </div>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0, whiteSpace: 'nowrap' }}>
-        <span style={{ color: 'var(--theme-bg)', fontWeight: 500 }}>${formatoPrecio(totalPedido)}</span>
+        <span style={{ color: 'var(--theme-bg)', fontWeight: 500 }}>{formatoPesos(totalPedido)}</span>
         <div style={{
           background: 'var(--theme-bg)',
           color: 'var(--theme-text)',

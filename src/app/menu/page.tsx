@@ -31,6 +31,8 @@ import { formatoPrecio } from '@/lib/precio'
 import { formatDias } from '@/lib/dias'
 import { puedeSubirFoto as calcularPuedeSubirFoto, LIMITE_FOTOS_GRATIS } from '@/lib/fotosGate'
 import { PLANES } from '@/lib/planes'
+import { enElLimite, finDeGracia, menuVisible, moverEnLista, siguienteOrden } from '@/lib/limiteGratis'
+import { AvisoLimite, AvisoMenuGratis } from '@/components/menu-admin/AvisosGratis'
 import type { Plan, Variante } from '@/types'
 
 // construirTextoVinculaciones se movió a components/menu-admin/VarianteEditor
@@ -97,6 +99,23 @@ export default function MiMenuPage() {
   // su cuarteto y su maquinaria de flush viven en PlatoForm (fresh-mount).
   const [mostrarFormPlato, setMostrarFormPlato] = useState<string | null>(null)
   const cerrarFormPlato = useCallback(() => setMostrarFormPlato(null), [])
+  // ── Límite del plan Gratis (lib/limiteGratis) ──
+  const enLimiteCategorias = enElLimite(plan, 'categorias', catsAndPlatos?.categorias.length ?? 0)
+  const enLimitePlatos = enElLimite(plan, 'platos', catsAndPlatos?.platos.length ?? 0)
+  // Dónde se muestra "Llegaste al límite": junto a "+ Categoría" o en la categoría
+  // (su id) donde se tocó "+ Plato". Se decide al TOCAR: el formulario que acaba de
+  // crear el último permitido sigue mostrando su "Guardado".
+  const [avisoLimite, setAvisoLimite] = useState<'categorias' | (string & {}) | null>(null)
+  const cerrarAvisoLimite = useCallback(() => setAvisoLimite(null), [])
+  // Lo que ven hoy los clientes, para marcar el resto como "Oculto en tu menú".
+  const graciaHasta = rest ? finDeGracia(rest) : ''
+  const idsVisibles = useMemo(() => {
+    if (!catsAndPlatos) return null
+    const v = menuVisible({ ...catsAndPlatos, plan, enGracia: !!graciaHasta })
+    return v.limitado ? new Set([...v.categorias, ...v.platos].map(x => x.id)) : null
+  }, [catsAndPlatos, plan, graciaHasta])
+  // Movimientos de orden por guardar (ver guardarOrden).
+  const movimientos = useRef({ cola: Promise.resolve(), pendientes: 0, fallo: false, original: catsAndPlatos })
   const [menuCategoria, setMenuCategoria] = useState<string | null>(null)
   // Puntero del rename inline de categoría — nombre + cuarteto viven en el
   // CategoriaRenameForm privado de CategoriaSection (fresh-mount por apertura).
@@ -189,6 +208,7 @@ export default function MiMenuPage() {
     requestDeletePlato: (categoriaId: string, platoId: string) => void
     requestDeleteCategoria: (catId: string) => void
     seleccionarFoto: (platoId: string, categoriaId: string, file: File) => void
+    toggleFormPlato: (catId: string) => void
   })
   liveHandlers.current = {
     moverCategoria,
@@ -197,6 +217,11 @@ export default function MiMenuPage() {
     requestDeletePlato,
     requestDeleteCategoria,
     seleccionarFoto: seleccionarFotoLive,
+    toggleFormPlato: (catId) => {
+      const abierto = mostrarFormPlato === catId || (enLimitePlatos && avisoLimite === catId)
+      setMostrarFormPlato(abierto || enLimitePlatos ? null : catId)
+      setAvisoLimite(!abierto && enLimitePlatos ? catId : null)
+    },
   }
   const onMoverCategoria = useCallback((id: string, d: 'arriba' | 'abajo') => liveHandlers.current.moverCategoria(id, d), [])
   const onMoverPlato = useCallback((c: string, p: string, d: 'arriba' | 'abajo') => liveHandlers.current.moverPlato(c, p, d), [])
@@ -205,7 +230,7 @@ export default function MiMenuPage() {
   const onRequestDeleteCategoria = useCallback((c: string) => liveHandlers.current.requestDeleteCategoria(c), [])
   const seleccionarFoto = useCallback((platoId: string, categoriaId: string, file: File) => liveHandlers.current.seleccionarFoto(platoId, categoriaId, file), [])
   const onToggleExpand = useCallback((platoId: string) => setPlatoExpandido(prev => prev === platoId ? null : platoId), [])
-  const onToggleFormPlato = useCallback((catId: string) => setMostrarFormPlato(prev => prev === catId ? null : catId), [])
+  const onToggleFormPlato = useCallback((catId: string) => liveHandlers.current.toggleFormPlato(catId), [])
   const onToggleMenuCategoria = useCallback((catId: string) => setMenuCategoria(prev => prev === catId ? null : catId), [])
   const onCerrarMenuCategoria = useCallback(() => setMenuCategoria(null), [])
   const onAbrirRename = useCallback((catId: string) => { setEditandoCategoria(catId); setMenuCategoria(null) }, [])
@@ -661,42 +686,48 @@ export default function MiMenuPage() {
     })
   }
   async function moverCategoria(id: string, direccion: 'arriba' | 'abajo') {
-    const idx = categorias.findIndex(c => c.id === id)
-    if (idx === -1) return
-    if (direccion === 'arriba' && idx === 0) return
-    if (direccion === 'abajo' && idx === categorias.length - 1) return
     if (!catsAndPlatos) return
-
-    const offset = direccion === 'arriba' ? -1 : 1
-    const catA = categorias[idx]
-    const catB = categorias[idx + offset]
-
-    const optimisticData = {
-      categorias: catsAndPlatos.categorias.map(c => {
-        if (c.id === catA.id) return { ...c, orden: catB.orden ?? 0 }
-        if (c.id === catB.id) return { ...c, orden: catA.orden ?? 0 }
-        return c
-      }),
-      platos: catsAndPlatos.platos,
+    const nuevas = moverEnLista(catsAndPlatos.categorias, id, direccion)
+    if (nuevas) await guardarOrden('categorias', catsAndPlatos.categorias, nuevas, { ...catsAndPlatos, categorias: nuevas })
+  }
+  // Pinta el orden nuevo al instante y guarda solo lo que cambió de número. Los
+  // toques seguidos se guardan EN FILA (en paralelo escribirían las mismas filas y
+  // podrían llegar cruzados); al terminar el último se relee la base.
+  async function guardarOrden(
+    tabla: 'categorias' | 'platos',
+    antes: { id: string; orden: number }[],
+    despues: { id: string; orden: number }[],
+    datos: NonNullable<typeof catsAndPlatos>,
+  ) {
+    const m = movimientos.current
+    if (m.pendientes++ === 0) {
+      m.original = catsAndPlatos
+      m.fallo = false
     }
-    await mutateCategoriasYPlatos(optimisticData, { revalidate: false })
-
-    const supabase = createClient()
-    const ordenA = catA.orden ?? 0
-    const ordenB = catB.orden ?? 0
-
-    const [{ error: errorA }, { error: errorB }] = await Promise.all([
-      supabase.from('categorias').update({ orden: ordenB }).eq('id', catA.id),
-      supabase.from('categorias').update({ orden: ordenA }).eq('id', catB.id),
-    ])
-
-    if (errorA || errorB) {
-      console.error('Error reordering categorías:', errorA || errorB)
+    void mutateCategoriasYPlatos(datos, { revalidate: false })
+    const previo = new Map(antes.map(x => [x.id, x.orden]))
+    m.cola = m.cola.then(async () => {
+      if (m.fallo) return // lo que sigue partía de un orden que no se guardó
+      const supabase = createClient()
+      const resultados = await Promise.all(
+        despues.filter(x => previo.get(x.id) !== x.orden)
+          .map(x => supabase.from(tabla).update({ orden: x.orden }).eq('id', x.id))
+      )
+      const error = resultados.find(r => r.error)?.error
+      if (!error) return
+      m.fallo = true
+      console.error(`Error al reordenar ${tabla}:`, error)
+    }).catch(() => { m.fallo = true })
+    await m.cola
+    if (--m.pendientes > 0) return
+    if (!m.fallo) {
       await mutateCategoriasYPlatos()
       return
     }
-
-    await mutateCategoriasYPlatos()
+    // Volver a lo de antes ya: sin red la relectura también falla, y quedaría
+    // pintado un orden que los clientes no ven. Con red, la relectura corrige.
+    void mutateCategoriasYPlatos(m.original, { revalidate: true })
+    alert('No pudimos guardar el orden. Revisa tu conexión e intenta de nuevo.')
   }
 
   // ── Platos ──
@@ -788,48 +819,12 @@ export default function MiMenuPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rest?.id])
   async function moverPlato(categoriaId: string, platoId: string, direccion: 'arriba' | 'abajo') {
-    const cat = categorias.find(c => c.id === categoriaId)
-    if (!cat) return
-    const idx = cat.platos.findIndex(p => p.id === platoId)
-    if (idx === -1) return
-    if (direccion === 'arriba' && idx === 0) return
-    if (direccion === 'abajo' && idx === cat.platos.length - 1) return
     if (!catsAndPlatos) return
-
-    const offset = direccion === 'arriba' ? -1 : 1
-    const platoA = cat.platos[idx]
-    const platoB = cat.platos[idx + offset]
-
-    const flatPlatoA = catsAndPlatos.platos.find(p => p.id === platoA.id)
-    const flatPlatoB = catsAndPlatos.platos.find(p => p.id === platoB.id)
-    if (!flatPlatoA || !flatPlatoB) return
-
-    const optimisticData = {
-      categorias: catsAndPlatos.categorias,
-      platos: catsAndPlatos.platos.map(p => {
-        if (p.id === flatPlatoA.id) return { ...p, orden: flatPlatoB.orden ?? 0 }
-        if (p.id === flatPlatoB.id) return { ...p, orden: flatPlatoA.orden ?? 0 }
-        return p
-      }),
-    }
-    await mutateCategoriasYPlatos(optimisticData, { revalidate: false })
-
-    const supabase = createClient()
-    const ordenA = flatPlatoA.orden ?? 0
-    const ordenB = flatPlatoB.orden ?? 0
-
-    const [{ error: errorA }, { error: errorB }] = await Promise.all([
-      supabase.from('platos').update({ orden: ordenB }).eq('id', flatPlatoA.id),
-      supabase.from('platos').update({ orden: ordenA }).eq('id', flatPlatoB.id),
-    ])
-
-    if (errorA || errorB) {
-      console.error('Error reordering platos:', errorA || errorB)
-      await mutateCategoriasYPlatos()
-      return
-    }
-
-    await mutateCategoriasYPlatos()
+    const deLaCategoria = catsAndPlatos.platos.filter(p => p.categoria_id === categoriaId)
+    const nuevos = moverEnLista(deLaCategoria, platoId, direccion)
+    if (!nuevos) return
+    const otros = catsAndPlatos.platos.filter(p => p.categoria_id !== categoriaId)
+    await guardarOrden('platos', deLaCategoria, nuevos, { ...catsAndPlatos, platos: [...otros, ...nuevos] })
   }
 
   // Filtrar
@@ -914,6 +909,8 @@ export default function MiMenuPage() {
 
         {tabActiva === 'platos' && (
           <>
+            <AvisoMenuGratis restaurante={rest} donde="menu"
+              envolver={aviso => <div style={{ padding: '12px 20px 0' }}>{aviso}</div>} />
             {/* Buscador */}
             <div style={{ padding: '12px 20px' }}>
               <input className="input" placeholder="Buscar plato..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
@@ -927,16 +924,23 @@ export default function MiMenuPage() {
 
             {/* Botón agregar categoría */}
             <div style={{ padding: '0 20px 12px' }}>
-              <Boton tamano="sm" onClick={() => setMostrarFormCategoria(true)}>
+              <Boton tamano="sm" onClick={() => {
+                setAvisoLimite(enLimiteCategorias ? 'categorias' : null)
+                if (!enLimiteCategorias) setMostrarFormCategoria(true)
+              }}>
                 + Categoría
               </Boton>
+              {enLimiteCategorias && avisoLimite === 'categorias' && (
+                <div style={{ marginTop: '10px' }}><AvisoLimite que="categorias" onCerrar={cerrarAvisoLimite} /></div>
+              )}
             </div>
 
             {/* Form nueva categoría */}
             {mostrarFormCategoria && (
               <CategoriaForm
                 restId={rest?.id}
-                ordenSiguiente={categorias.length}
+                ordenSiguiente={siguienteOrden(categorias)}
+                enLimite={enLimiteCategorias}
                 mutateCategoriasYPlatos={mutateCategoriasYPlatos}
                 onClose={cerrarFormCategoria}
               />
@@ -959,10 +963,15 @@ export default function MiMenuPage() {
                 cat={cat}
                 catIdx={catIdx}
                 totalCategorias={categorias.length}
+                buscando={!!busqueda.trim()}
                 renombrando={editandoCategoria === cat.id}
                 menuAbierto={menuCategoria === cat.id}
                 formPlatoAbierto={mostrarFormPlato === cat.id}
-                ordenSiguientePlato={categorias.find(c => c.id === cat.id)?.platos.length ?? 0}
+                ordenSiguientePlato={siguienteOrden((catsAndPlatos?.platos ?? []).filter(p => p.categoria_id === cat.id))}
+                enLimitePlatos={enLimitePlatos}
+                avisoLimitePlatos={enLimitePlatos && avisoLimite === cat.id}
+                onCerrarAvisoLimite={cerrarAvisoLimite}
+                idsVisibles={idsVisibles}
                 platoExpandido={platoExpandido}
                 restId={rest?.id}
                 combos={combos}

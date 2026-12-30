@@ -104,6 +104,19 @@ describe('vencimiento apaga la renovacion (C-7)', () => {
   })
 })
 
+describe('gracia en el correo de vencimiento (CIERRE 8b-2)', () => {
+  it('pago alguna vez: dice hasta cuando se ve todo', async () => {
+    montar({ vencidos: [{ ...vencido(false), fue_pago: true }] })
+    await correr()
+    expect(notificarPlanVencido).toHaveBeenCalledWith(expect.objectContaining({ planAnterior: 'pro', graciaHasta: '2027-01-02' }))
+  })
+  it('nunca pago: sin fecha', async () => {
+    montar({ vencidos: [{ ...vencido(false), fue_pago: false }] })
+    await correr()
+    expect(notificarPlanVencido).toHaveBeenCalledWith(expect.objectContaining({ graciaHasta: '' }))
+  })
+})
+
 describe('tiempo de la corrida', () => {
   it('maxDuration es el mismo tiempo con el que se hacen las cuentas', () => {
     expect(maxDuration * 1000).toBe(DURACION_CRON_MS)

@@ -5,7 +5,7 @@ import { Star } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import QtyControl from '@/components/menu-publico/QtyControl'
 import { makeCartKey } from '@/lib/cart'
-import { formatoPrecio } from '@/lib/precio'
+import { formatoPesos } from '@/lib/precio'
 
 // Tarjeta destacada del Plato Ganador. El gate de visibilidad (Pro + activo +
 // platoGanadorVisible + sin búsqueda) vive en la página. Las cart keys llevan
@@ -67,7 +67,7 @@ export default function PlatoGanadorHero({
                   fontWeight: 500,
                   color: 'var(--ganador-texto)',
                 }}>
-                  {platoGanador.nombre}{varianteLocked ? ` · ${varianteLocked.nombre}` : ''}
+                  {`${platoGanador.nombre}${varianteLocked ? ` · ${varianteLocked.nombre}` : ''}`}
                 </div>
               )
             })()}
@@ -83,7 +83,7 @@ export default function PlatoGanadorHero({
                 display: '-webkit-box',
                 WebkitLineClamp: 2,
                 WebkitBoxOrient: 'vertical' as any,
-              }}>"{platoGanador.descripcionEspecial}"</div>
+              }}>{`"${platoGanador.descripcionEspecial}"`}</div>
             )}
             {(() => {
               // D4: si el ganador tiene variantes pero sin lock, mostrar "desde $X" y sin Qty inline
@@ -95,14 +95,14 @@ export default function PlatoGanadorHero({
                 const cartKeyGanador = makeCartKey(platoGanador.id, varianteLocked.id, 'ganador')
                 return (
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
-                    <span style={{ fontSize: '14px', fontWeight: 500, color: 'var(--ganador-tinta)' }}>${formatoPrecio(varianteLocked.precio)}</span>
+                    <span style={{ fontSize: '14px', fontWeight: 500, color: 'var(--ganador-tinta)' }}>{formatoPesos(varianteLocked.precio)}</span>
                     <QtyControl {...qtyProps(cartKeyGanador)} />
                   </div>
                 )
               }
               return (
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
-                  <span style={{ fontSize: '14px', fontWeight: 500, color: 'var(--ganador-tinta)' }}>{ganadorTieneVariantes ? 'desde ' : ''}${formatoPrecio(platoGanador.precio)}</span>
+                  <span style={{ fontSize: '14px', fontWeight: 500, color: 'var(--ganador-tinta)' }}>{`${ganadorTieneVariantes ? 'desde ' : ''}${formatoPesos(platoGanador.precio)}`}</span>
                   {ganadorTieneVariantes ? null : <QtyControl {...qtyProps(makeCartKey(platoGanador.id, undefined, 'ganador'))} />}
                 </div>
               )

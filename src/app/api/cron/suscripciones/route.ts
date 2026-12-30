@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { fechaColombia } from '@/lib/fechas'
+import { finDeGracia } from '@/lib/limiteGratis'
 import {
   cambioProgramadoVencido,
   debeExpirar,
@@ -210,7 +211,7 @@ export async function GET(request: Request) {
   try {
     const { data: programados, error: errProgramados } = await admin
       .from('restaurantes')
-      .select('id, plan, plan_programado, fecha_cambio_programado, usuario_id, cobro_automatico')
+      .select('id, plan, plan_programado, fecha_cambio_programado, usuario_id, cobro_automatico, fue_pago, plan_expira')
       .not('plan_programado', 'is', null)
       .lte('fecha_cambio_programado', hoy)
 
@@ -316,7 +317,8 @@ export async function GET(request: Request) {
         const to = await emailDelDueno(fila.usuario_id as string | null)
         if (to) {
           try {
-            await notificarCambioAplicado({ to, planAnterior, planNuevo })
+            const graciaHasta = finDeGracia({ ...fila, plan: planNuevo }, hoy)
+            await notificarCambioAplicado({ to, planAnterior, planNuevo, graciaHasta, fuePago: fila.fue_pago === true })
           } catch {
             // El cambio ya se aplico: el correo nunca revierte ni aborta.
             resumen.correosFallidos++
@@ -346,7 +348,7 @@ export async function GET(request: Request) {
   try {
     const { data: vencidos, error: errVencidos } = await admin
       .from('restaurantes')
-      .select('id, plan, plan_expira, usuario_id, cobro_automatico')
+      .select('id, plan, plan_expira, usuario_id, cobro_automatico, fue_pago')
       .neq('plan', 'gratis')
       .not('plan_expira', 'is', null)
       .lt('plan_expira', hoy)
@@ -396,7 +398,8 @@ export async function GET(request: Request) {
         const to = await emailDelDueno(fila.usuario_id as string | null)
         if (to) {
           try {
-            await notificarPlanVencido({ to, planAnterior })
+            const graciaHasta = finDeGracia({ ...fila, plan: 'gratis' }, hoy)
+            await notificarPlanVencido({ to, planAnterior, graciaHasta, fuePago: fila.fue_pago === true })
           } catch {
             resumen.correosFallidos++
             console.error(`[cron/suscripciones] email de vencimiento fallo restaurante=${fila.id}`)

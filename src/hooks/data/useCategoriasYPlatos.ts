@@ -4,6 +4,8 @@ import useSWR from 'swr'
 import { createClient } from '@/lib/supabase-browser'
 import type { Categoria, Plato } from '@/types'
 
+// El desempate (fecha de creación, id) es el de lib/limiteGratis.compararOrden:
+// "los primeros 10" tienen que ser siempre los mismos (CIERRE 8b-2).
 // Lanza si falla cualquiera de las dos lecturas: un fallo no es un menú vacío.
 export async function fetchCategoriasYPlatos(restauranteId: string): Promise<{ categorias: Categoria[]; platos: Plato[] }> {
   const supabase = createClient()
@@ -12,12 +14,16 @@ export async function fetchCategoriasYPlatos(restauranteId: string): Promise<{ c
       .from('categorias')
       .select('*')
       .eq('restaurante_id', restauranteId)
-      .order('orden', { ascending: true }),
+      .order('orden', { ascending: true })
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }),
     supabase
       .from('platos')
       .select('*, variantes:plato_variantes(*)')
       .eq('restaurante_id', restauranteId)
       .order('orden', { ascending: true })
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
       .order('orden', { ascending: true, foreignTable: 'plato_variantes' }),
   ])
   const error = catsRes.error ?? platosRes.error

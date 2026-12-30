@@ -5,6 +5,7 @@ import { ChevronUp, ChevronDown, X } from 'lucide-react'
 import Icono, { estiloBotonIcono } from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
 import { formatoPrecio } from '@/lib/precio'
+import { TEXTO_OCULTO } from '@/lib/limiteGratis'
 import type { Variante } from '@/types'
 
 type PlatoRow = {
@@ -28,8 +29,9 @@ type PlatoRow = {
 function PlatoCard({
   plato,
   categoriaId,
-  pIdx,
-  totalPlatos,
+  sube,
+  baja,
+  oculto,
   onToggleExpand,
   onMoverPlato,
   onToggleDisponible,
@@ -37,8 +39,11 @@ function PlatoCard({
 }: {
   plato: PlatoRow
   categoriaId: string
-  pIdx: number
-  totalPlatos: number
+  /** Si se puede mover hacia ese lado (no en la punta, ni mientras se busca). */
+  sube: boolean
+  baja: boolean
+  /** Fuera de lo que muestra el plan Gratis: los clientes no lo ven. */
+  oculto: boolean
   onToggleExpand: (platoId: string) => void
   onMoverPlato: (categoriaId: string, platoId: string, direccion: 'arriba' | 'abajo') => void
   onToggleDisponible: (categoriaId: string, platoId: string) => void
@@ -67,30 +72,28 @@ function PlatoCard({
             (texto del usuario) trunca con ellipsis. */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: '6px' }}>
           <div style={{ fontSize: '13px', fontWeight: 500, opacity: plato.disponible ? 1 : 0.5, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{plato.nombre}</div>
-          <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
+          {/* Nada de aquí abre la fila; tampoco tocar una flecha apagada. */}
+          <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0 }}>
             {/* Flechas mover plato */}
             <button type="button" aria-label="Subir plato" className="tap-target-44 accion-icono"
-              onClick={(e) => { e.stopPropagation(); onMoverPlato(categoriaId, plato.id, 'arriba') }}
-              style={{ ...estiloBotonIcono, cursor: pIdx > 0 ? 'pointer' : 'default', color: pIdx > 0 ? undefined : 'var(--border-light)' }}>
+              onClick={() => onMoverPlato(categoriaId, plato.id, 'arriba')} disabled={!sube}
+              style={{ ...estiloBotonIcono, cursor: sube ? 'pointer' : 'default', color: sube ? undefined : 'var(--border-light)' }}>
               <Icono icono={ChevronUp} size={16} />
             </button>
             <button type="button" aria-label="Bajar plato" className="tap-target-44 accion-icono"
-              onClick={(e) => { e.stopPropagation(); onMoverPlato(categoriaId, plato.id, 'abajo') }}
-              style={{ ...estiloBotonIcono, cursor: pIdx < totalPlatos - 1 ? 'pointer' : 'default', color: pIdx < totalPlatos - 1 ? undefined : 'var(--border-light)' }}>
+              onClick={() => onMoverPlato(categoriaId, plato.id, 'abajo')} disabled={!baja}
+              style={{ ...estiloBotonIcono, cursor: baja ? 'pointer' : 'default', color: baja ? undefined : 'var(--border-light)' }}>
               <Icono icono={ChevronDown} size={16} />
             </button>
             {/* Excepcion consciente al gris-en-reposo: la accion de estado por
                 fila gana presencia — terciario tono marca (naranja). */}
             <Boton variante="terciario" tamano="sm"
-              onClick={(e) => { e.stopPropagation(); onToggleDisponible(categoriaId, plato.id) }}
+              onClick={() => onToggleDisponible(categoriaId, plato.id)}
               style={{ padding: '0 8px', marginLeft: '4px' }}>
               {plato.disponible ? 'Agotar' : 'Activar'}
             </Boton>
             <button type="button" aria-label="Eliminar plato" className="tap-control tap-target-44 accion-icono-peligro"
-              onClick={(e) => {
-                e.stopPropagation()
-                onRequestDeletePlato(categoriaId, plato.id)
-              }}
+              onClick={() => onRequestDeletePlato(categoriaId, plato.id)}
               style={{ ...estiloBotonIcono, cursor: 'pointer' }}>
               <Icono icono={X} size={16} />
             </button>
@@ -104,6 +107,7 @@ function PlatoCard({
           <span className={`badge ${plato.disponible ? 'badge-success' : 'badge-danger'}`}>
             {plato.disponible ? 'Disponible' : 'Agotado'}
           </span>
+          {oculto && <span className="badge badge-warning">{TEXTO_OCULTO}</span>}
           <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>toca para editar</span>
         </div>
       </div>

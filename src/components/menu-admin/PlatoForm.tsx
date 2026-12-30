@@ -4,9 +4,13 @@ import { memo, useRef, useState } from 'react'
 import { Camera, Check } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import { useCierreDiferido } from '@/hooks/useCierreDiferido'
 import { createClient } from '@/lib/supabase-browser'
 import CampoTexto from '@/components/ui/CampoTexto'
 import VarianteEditor from './VarianteEditor'
+import { TEXTO_LIMITE } from '@/lib/limiteGratis'
+
+const NO_GUARDO = 'No pudimos guardar el plato. Revisa tu conexión e intenta de nuevo.'
 
 // Límites compartidos por los validadores de /menu (plato, combo, plato del día)
 // y los contadores de descripción. Viven aquí desde la Fase 3 (antes eran consts
@@ -81,6 +85,7 @@ function PlatoForm({
   categoriaId,
   categoriaNombre,
   ordenSiguiente,
+  enLimite,
   mutateCategoriasYPlatos,
   onClose,
 }: {
@@ -88,6 +93,8 @@ function PlatoForm({
   categoriaId: string
   categoriaNombre: string
   ordenSiguiente: number
+  /** Ya no cabe otro en el plan Gratis (pudo llenarse desde otra pestaña). */
+  enLimite: boolean
   mutateCategoriasYPlatos: () => Promise<unknown>
   onClose: () => void
 }) {
@@ -102,6 +109,10 @@ function PlatoForm({
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [guardando, setGuardando] = useState(false)
   const [guardado, setGuardado] = useState(false)
+  const [fallo, setFallo] = useState('')
+  /** Id del plato ya creado que faltó activar. */
+  const [sinActivar, setSinActivar] = useState('')
+  const cerrarLuego = useCierreDiferido(onClose)
 
   // ── Infra de inputs con borrador local (CampoTexto) — anti-lag de tecleo ──
   // Registro de flush: cada CampoTexto montado registra una función que confirma su
@@ -134,7 +145,12 @@ function PlatoForm({
 
     const errores = validarPlato(draft)
     if (Object.keys(errores).length > 0 || !restId) return
+    if (enLimite) {
+      setFallo(`${TEXTO_LIMITE.platos} Para crear más, activa un plan.`)
+      return
+    }
 
+    setFallo('')
     setGuardando(true)
     const supabase = createClient()
 
@@ -162,6 +178,9 @@ function PlatoForm({
 
     if (platoError || !platoData) {
       setGuardando(false)
+      setFallo(NO_GUARDO)
+      // Si se guardó y solo se perdió la respuesta, que se vea antes de reintentar.
+      void mutateCategoriasYPlatos()
       console.error('Error al crear plato:', platoError)
       return
     }
@@ -182,24 +201,54 @@ function PlatoForm({
         console.error('Error al insertar variantes, rollback plato:', variantesError)
         await supabase.from('platos').delete().eq('id', platoData.id)
         setGuardando(false)
+        setFallo(NO_GUARDO)
+        void mutateCategoriasYPlatos() // el borrado de arriba también pudo fallar
         return
       }
 
-      const { error: activateError } = await supabase
-        .from('platos')
-        .update({ disponible: true })
-        .eq('id', platoData.id)
-
-      if (activateError) {
-        console.error('Error al activar plato:', activateError)
-      }
+      await activar(platoData.id)
+      return
     }
+    await terminar()
+  }
 
+  async function terminar() {
     await mutateCategoriasYPlatos()
-
     setGuardado(true)
     setGuardando(false)
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
+  }
+
+  // Último paso de un plato con variantes. Si falla, el plato YA existe (Agotado):
+  // se reintenta solo esto, nunca se vuelve a crear.
+  async function activar(id: string) {
+    setFallo('')
+    setGuardando(true)
+    const { data, error } = await createClient().from('platos').update({ disponible: true }).eq('id', id).select('id')
+    if (error || !data?.length) {
+      console.error('Error al activar plato:', error)
+      setSinActivar(id)
+      setFallo('El plato se guardó, pero quedó Agotado porque no pudimos activarlo. Revisa tu conexión e intenta de nuevo.')
+      setGuardando(false)
+      void mutateCategoriasYPlatos()
+      return
+    }
+    await terminar()
+  }
+
+  if (sinActivar) {
+    return (
+      <div className="card" style={{ padding: '14px', marginBottom: '8px' }}>
+        <div style={{ fontSize: '13px', fontWeight: 500, marginBottom: '10px' }}>{plato.nombre}</div>
+        {fallo && <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '8px' }}>{fallo}</div>}
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <Boton onClick={() => activar(sinActivar)} disabled={guardando || guardado} style={{ flex: 1 }}>
+            {guardando ? 'Activando...' : guardado ? <><Icono icono={Check} size={14} /> Activado</> : 'Activar plato'}
+          </Boton>
+          <Boton variante="secundario" onClick={onClose} style={{ flex: 1 }}>Cerrar</Boton>
+        </div>
+      </div>
+    )
   }
 
   const errores = validarPlato(plato)
@@ -279,6 +328,7 @@ function PlatoForm({
         <Icono icono={Camera} size={14} />
         Podrás agregar foto después de crear el plato
       </div>
+      {fallo && <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '8px' }}>{fallo}</div>}
       <div style={{ display: 'flex', gap: '8px' }}>
         <Boton onClick={guardar} disabled={guardando || guardado}
           style={{ flex: 1, opacity: valido ? 1 : 0.5, cursor: valido ? 'pointer' : 'default' }}>

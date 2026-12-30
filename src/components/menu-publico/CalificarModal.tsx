@@ -1,11 +1,12 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { mutate } from 'swr'
 import { Check, Star } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Modal from '@/components/ui/Modal'
+import { useCierreDiferido } from '@/hooks/useCierreDiferido'
 import { createClient } from '@/lib/supabase-browser'
 
 // Modal de calificación (se apila SOBRE el detalle de plato: stackLevel={1}).
@@ -41,6 +42,10 @@ export default function CalificarModal({
   const [calTags, setCalTags] = useState<string[]>([])
   const [calComentario, setCalComentario] = useState('')
   const [calEnviada, setCalEnviada] = useState(false)
+  const [enviando, setEnviando] = useState(false)
+  const [fallo, setFallo] = useState(false)
+  const idResena = useRef<string | null>(null)
+  const cerrarLuego = useCierreDiferido(onClose)
 
   const tagsDisponibles = [
     { id: 'buena_porcion', label: 'Buena porción' },
@@ -57,32 +62,33 @@ export default function CalificarModal({
   }
 
   async function enviarCalificacion() {
-    if (calEstrellas === 0) return
-    const supabase = createClient()
-
-    // Guardar en Supabase y obtener la reseña recién creada
-    const { data: nuevaResena } = await supabase
-      .from('calificaciones')
-      .insert({
-        plato_id: plato.id,
-        restaurante_id: restauranteId,
-        estrellas: calEstrellas,
-        tags: calTags,
-        comentario: calComentario || null,
-      })
-      .select()
-      .single()
-
-    // Optimistic update: agregar la nueva reseña al estado local inmediatamente
-    // Así el usuario la ve al cerrar el modal de calificar, sin recargar el plato
-    if (nuevaResena) {
-      onResenaCreada(nuevaResena)
+    if (calEstrellas === 0 || enviando) return
+    setEnviando(true)
+    setFallo(false)
+    // El id nace aquí y se conserva entre intentos: si la reseña se guardó y solo se
+    // perdió la respuesta, reintentar choca con ese id (23505) en vez de duplicarla.
+    idResena.current ??= crypto.randomUUID()
+    const resena = {
+      id: idResena.current,
+      plato_id: plato.id,
+      restaurante_id: restauranteId,
+      estrellas: calEstrellas,
+      tags: calTags,
+      comentario: calComentario || null,
+    }
+    const { error } = await createClient().from('calificaciones').insert(resena)
+    setEnviando(false)
+    if (error && error.code !== '23505') {
+      console.error('Error al guardar la calificación:', error)
+      setFallo(true)
+      return
     }
 
-    mutate(['calificaciones-aggregate', restauranteId])
-
+    // Se ve al cerrar este modal, sin recargar el plato.
+    onResenaCreada({ ...resena, created_at: new Date().toISOString() })
+    void mutate(['calificaciones-aggregate', restauranteId])
     setCalEnviada(true)
-    setTimeout(() => { onClose() }, 2000)
+    cerrarLuego(2000)
   }
 
   // ===== Estado 2: Confirmación de envío =====
@@ -187,20 +193,26 @@ export default function CalificarModal({
               background: 'var(--theme-surface)', color: 'var(--theme-text)',
             }} />
           <span style={{ position: 'absolute', right: '12px', bottom: '8px', fontSize: '10px', color: calComentario.length > 180 ? 'var(--tema-aviso)' : 'var(--theme-text-subtle)' }}>
-            {calComentario.length}/200
+            {`${calComentario.length}/200`}
           </span>
         </div>
       </div>
 
       {/* Enviar */}
+      {fallo && (
+        <div role="alert" style={{ fontSize: '13px', color: 'var(--tema-peligro)', textAlign: 'center', marginBottom: '12px' }}>
+          No pudimos guardar tu calificación. Revisa tu conexión e intenta de nuevo.
+        </div>
+      )}
       <div onClick={enviarCalificacion} className="tap-cta" style={{
+        opacity: enviando ? 0.6 : 1,
         background: calEstrellas > 0 ? 'var(--theme-text)' : 'var(--theme-border)',
         color: calEstrellas > 0 ? 'var(--theme-surface)' : 'var(--theme-text-subtle)',
         borderRadius: 'var(--theme-radius-button)', padding: '16px', textAlign: 'center',
         fontSize: '15px', fontWeight: 500, cursor: calEstrellas > 0 ? 'pointer' : 'default',
         marginBottom: '12px',
       }}>
-        Enviar calificación
+        {enviando ? 'Enviando...' : 'Enviar calificación'}
       </div>
 
       <div style={{ textAlign: 'center', fontSize: '11px', color: 'var(--theme-text-subtle)' }}>

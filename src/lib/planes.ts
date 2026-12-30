@@ -1,4 +1,5 @@
 import type { Plan } from '@/types'
+import { LIMITE_FOTOS_GRATIS } from './fotosGate'
 
 // ── Fuente ÚNICA de precios y features de los planes (F4.a-1) ──
 // Decisión 2026-07-03 (Julian, STRATEGIC.1): Básico $15.000/mes, Pro $29.000/mes;
@@ -17,6 +18,10 @@ export interface PlanInfo {
   noFeatures: string[]
 }
 
+/** Lo que muestra y deja crear el plan Gratis (CIERRE 8b-2). La regla vive en
+ *  lib/limiteGratis; los numeros, solo aqui. */
+export const LIMITE_GRATIS = { categorias: 1, platos: 10 } as const
+
 export const PLANES: Record<Plan, PlanInfo> = {
   gratis: {
     id: 'gratis',
@@ -25,15 +30,16 @@ export const PLANES: Record<Plan, PlanInfo> = {
     precioAnual: 0,
     // Calificaciones: gratis en TODOS los planes (decision CIERRE P1); el menu
     // publico ya las mostraba sin mirar el plan.
-    features: ['10 platos máximo', '1 categoría', 'QR básico', 'Escaneos y visitas', 'Calificaciones de clientes'],
-    noFeatures: ['Sin fotos', 'Sin estadísticas detalladas'],
+    // Fotos: regla en lib/fotosGate (quien ya pagó las tiene ocultas en Gratis).
+    features: [`${LIMITE_GRATIS.platos} platos máximo`, `${LIMITE_GRATIS.categorias} categoría`, `Hasta ${LIMITE_FOTOS_GRATIS} fotos (si ya tuviste un plan pago, quedan ocultas)`, 'Código QR', 'Agotado en tiempo real', 'Escaneos y visitas', 'Calificaciones de clientes'],
+    noFeatures: ['Sin estadísticas detalladas'],
   },
   basico: {
     id: 'basico',
     nombre: 'Básico',
     precioMensual: 15000,
     precioAnual: 150000,
-    features: ['Platos ilimitados', 'Categorías ilimitadas', 'Fotos opcionales', 'QR personalizado', 'Gráfica + platos más vistos', 'Horarios pico', 'Agotado en tiempo real', 'Personalización del menú', 'Calificaciones de clientes'],
+    features: ['Platos ilimitados', 'Categorías ilimitadas', 'Fotos opcionales', 'Código QR', 'Gráfica + platos más vistos', 'Horarios pico', 'Agotado en tiempo real', 'Personalización del menú', 'Calificaciones de clientes'],
     noFeatures: ['Sin combos ni promos', 'Sin estadísticas avanzadas'],
   },
   pro: {
@@ -41,7 +47,7 @@ export const PLANES: Record<Plan, PlanInfo> = {
     nombre: 'Pro',
     precioMensual: 29000,
     precioAnual: 290000,
-    features: ['Todo del Básico', 'Combos y promociones', 'Plato del día', 'Plato ganador', 'Embudo de conversión', 'Vistas vs pedidos', 'Mejores y peores días', 'Reporte semanal PDF'],
+    features: ['Todo del Básico', 'Código QR', 'Combos y promociones', 'Plato del día', 'Plato ganador', 'Embudo de conversión', 'Vistas vs pedidos', 'Mejores y peores días', 'Reporte semanal PDF'],
     noFeatures: [],
   },
 }

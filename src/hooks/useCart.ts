@@ -35,12 +35,13 @@ export function useCart({
   restaurante,
   esQR,
   qrMesa,
+  pedidoAbierto,
 }: {
   todosLosPlatos: any[]
   /** Disponibilidad según lo que el menú tiene cargado (puede estar vieja). */
   estadoMenu: EstadoMenu
   ahora: Date
-  /** Vuelve a leer platos y combos para que el menú en pantalla coincida. */
+  /** Vuelve a leer plan, platos y combos para que el menú en pantalla coincida. */
   refrescarMenu: () => void
   platoDia: any
   effDiscount: (platoId: string, varianteId: string | null) => number
@@ -48,6 +49,8 @@ export function useCart({
   restaurante: any
   esQR: boolean
   qrMesa: string | null
+  /** "Tu pedido" está en pantalla. */
+  pedidoAbierto: boolean
 }) {
   const [pedido, setPedido] = useState<Record<string, number>>({})
   const [preciosPromo, setPreciosPromo] = useState<Record<string, { precioUnitario: number; etiqueta: string }>>({})
@@ -230,7 +233,10 @@ export function useCart({
   // `clavesPerdidas`, y lo anota para el aviso. true = quitó algo.
   function quitarSegun(estado: EstadoMenu, alEnviar: boolean, clavesPerdidas: string[] = []): boolean {
     const actuales = Object.keys(vivo.current.pedido)
-    const claves = [...new Set([...clavesNoDisponibles(actuales, estado, new Date()), ...clavesPerdidas])]
+    return quitarLineas([...new Set([...clavesNoDisponibles(actuales, estado, new Date()), ...clavesPerdidas])], alEnviar)
+  }
+
+  function quitarLineas(claves: string[], alEnviar: boolean): boolean {
     if (claves.length === 0) return false
     const nuevos = nombresDeClaves(claves, vivo.current.nombres)
     borrarLineas(claves)
@@ -241,7 +247,7 @@ export function useCart({
   }
 
   const leerFresco = () =>
-    conLimite(signal => leerEstadoMenu(createClient(), restaurante.id, signal), LIMITE_REVISION_MS)
+    conLimite(signal => leerEstadoMenu(createClient(), restaurante.id, signal, restaurante.slug), LIMITE_REVISION_MS)
 
   // Al abrir "Tu pedido". Cubre también QR y caja, donde nada se envía. Si la
   // lectura falla, usa lo que el menú ya sabía.
@@ -265,6 +271,16 @@ export function useCart({
   // Líneas del pedido que el menú en memoria no puede mostrar ni cobrar (plato
   // borrado): sin esto saldrían del mensaje en silencio.
   const clavesSinItem = Object.keys(pedido).filter(k => !itemsPedido.some(i => i.cartKey === k))
+  // Con "Tu pedido" abierto, un refresco del menú puede llevarse una línea (plato
+  // borrado, u oculto al vencer el plan): se quita con su aviso, no en silencio.
+  // En QR y caja nada se envía, así que ninguna otra revisión lo diría. Durante un
+  // envío espera a que termine (estadoEnvio vuelve a disparar el efecto).
+  const sinItemFirma = clavesSinItem.join('|')
+  useEffect(() => {
+    if (!pedidoAbierto || !sinItemFirma || enviando.current) return
+    quitarLineas(sinItemFirma.split('|'), false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pedidoAbierto, sinItemFirma, estadoEnvio])
 
   // ── Envío ──
   // Guarda el pedido en la base. NUNCA lanza ni rechaza: un fallo aquí no puede

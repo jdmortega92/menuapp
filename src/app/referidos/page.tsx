@@ -53,7 +53,7 @@ export default function ReferidosPage() {
 
   const referidos = (referidosData ?? []).map((r) => ({
     id: r.id,
-    nombre: r.restaurantes?.nombre || 'Restaurante pendiente',
+    nombre: r.nombre || 'Restaurante pendiente',
     estado: r.estado,
     beneficio: r.beneficio_aplicado,
     fecha: new Date(r.created_at).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }),

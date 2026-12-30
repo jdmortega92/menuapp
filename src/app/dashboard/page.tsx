@@ -15,6 +15,7 @@ import { useDashboardStats } from '@/hooks/data/useDashboardStats'
 import { useDashboardLifetime } from '@/hooks/data/useDashboardLifetime'
 import { useDashboardAlertas } from '@/hooks/data/useDashboardAlertas'
 import BottomNav from '@/components/BottomNav'
+import { AvisoMenuGratis } from '@/components/menu-admin/AvisosGratis'
 
 // ── Fuentes únicas compartidas render ↔ PDF (deuda dirigida AUDIT-DASH) ──
 // Escala de intensidad del heatmap: umbrales y colores viven SOLO aquí
@@ -1325,6 +1326,9 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+
+        <AvisoMenuGratis restaurante={rest} donde="dashboard"
+          envolver={aviso => <div style={{ padding: '0 20px 16px' }}>{aviso}</div>} />
 
         {/* Dropdown perfil */}
         {mostrarPerfil && (

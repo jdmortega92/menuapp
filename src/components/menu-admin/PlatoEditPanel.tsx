@@ -1,10 +1,11 @@
 'use client'
 
-import { memo, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Camera, Check } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
 import { useRouter } from 'next/navigation'
+import { useCierreDiferido } from '@/hooks/useCierreDiferido'
 import { createClient } from '@/lib/supabase-browser'
 import { LIMITE_FOTOS_GRATIS } from '@/lib/fotosGate'
 import CampoTexto from '@/components/ui/CampoTexto'
@@ -30,13 +31,18 @@ type EditDraft = {
   hasVariantes: boolean
   // _pendingDelete: variante persistida marcada para quitar al guardar (sigue visible,
   // tachada, con Undo). Solo aplica a variantes con id; las frescas se quitan directo.
-  variantes: { id?: string; nombre: string; precio: string; _pendingDelete?: boolean }[]
+  // idNuevo: id que tendrá en la base una fresca que ya se intentó guardar.
+  variantes: { id?: string; idNuevo?: string; nombre: string; precio: string; _pendingDelete?: boolean }[]
 }
+
+type FilaVariante = { id: string; plato_id: string; nombre: string; precio: number; orden: number }
+
+const NO_GUARDO = 'No pudimos guardar los cambios. Revisa tu conexión e intenta de nuevo.'
 
 // ── PlatoEditPanel — panel expandido de edición de plato (Fase 3) ──
 // Fresh-mount: la página conserva solo el puntero platoExpandido y monta
 // {platoExpandido === plato.id && <PlatoEditPanel/>}; el borrador y el snapshot
-// originalVariantes se siembran UNA vez por montaje desde la prop `plato` (lo que
+// enBase se siembran UNA vez por montaje desde la prop `plato` (lo que
 // antes hacía el click de expandir). Lleva su propia maquinaria de flush completa
 // (registro + espejo en ref + commits + guardado en el mismo componente).
 // cascadeWarning vive AQUÍ: se setea en guardar() y su onConfirm reanuda doSave()
@@ -95,20 +101,23 @@ function PlatoEditPanel({
       })),
     }
   })
-  // Snapshot de las variantes persistidas al abrir — la base contra la que el
-  // guardado deriva inserts/updates/deletes. Se siembra una vez por montaje.
-  const [originalVariantes] = useState<{ id: string; nombre: string; precio: number; orden: number }[]>(() =>
-    (plato.variantes || []).slice().sort((a, b) => a.orden - b.orden).map(v => ({
-      id: v.id,
-      nombre: v.nombre,
-      precio: v.precio,
-      orden: v.orden,
-    }))
-  )
+  // Variantes que están (o pudieron quedar) en la base: las que había al abrir más
+  // las que este panel intentó escribir. La que ya no esté en el borrador se borra.
+  const enBase = useRef<{ id: string; nombre: string }[]>(plato.variantes || [])
+  /** El plato estaba disponible y este panel lo puso Agotado para guardar. */
+  const reactivar = useRef(false)
+  const [fallo, setFallo] = useState('')
+  const cerrarLuego = useCierreDiferido(onClose)
   const [intento, setIntento] = useState(false)
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [guardando, setGuardando] = useState(false)
   const [guardado, setGuardado] = useState(false)
+  // Disponible y sin guardar: no hay nada pendiente de reactivar. Si después el dueño
+  // toca "Agotar", el próximo guardado lo respeta.
+  useEffect(() => {
+    if (plato.disponible && !guardando) reactivar.current = false
+  }, [plato.disponible, guardando])
+  const panel = useRef<HTMLDivElement>(null)
   const [cascadeWarning, setCascadeWarning] = useState<{
     rowsToDelete: { id: string; nombre: string }[];
     combosCount: number;
@@ -139,12 +148,15 @@ function PlatoEditPanel({
   async function guardar() {
     // Confirmar borradores pendientes (tecleo sin blur) y leer el snapshot sincrónico.
     flushCampos()
-    const editPlato = draftRef.current
     setIntento(true)
     setTouched({ nombre: true, precio: true })
 
-    const errores = validarPlato(editPlato)
+    const errores = validarPlato(draftRef.current)
     if (Object.keys(errores).length > 0) return
+    // El id de cada variante nueva nace aquí y queda en el borrador: reintentar
+    // escribe la misma fila en vez de crear otra.
+    commitDraft({ variantes: draftRef.current.variantes.map(v => v.id || v.idNuevo ? v : { ...v, idNuevo: crypto.randomUUID() }) })
+    const editPlato = draftRef.current
 
     let precioParaUpdate: number
     if (editPlato.hasVariantes) {
@@ -155,46 +167,22 @@ function PlatoEditPanel({
       precioParaUpdate = parseInt(editPlato.precio)
     }
 
-    let rowsToInsert: { id?: string; nombre: string; precio: string; _idx: number }[] = []
-    let rowsToUpdate: { id?: string; nombre: string; precio: string; _idx: number }[] = []
-    let rowsToDelete: { id: string; nombre: string; precio: number; orden: number }[] = []
+    // Las variantes que sobreviven (no marcadas para quitar), en orden de render y con
+    // `orden` contiguo. Apagar el interruptor = no sobrevive ninguna.
+    const filas: FilaVariante[] = !editPlato.hasVariantes ? [] : editPlato.variantes
+      .filter(v => !v._pendingDelete)
+      .map((v, orden) => ({
+        id: v.id ?? v.idNuevo!,
+        plato_id: plato.id,
+        nombre: v.nombre.trim(),
+        precio: parseInt(v.precio),
+        orden,
+      }))
+    const seConservan = new Set(filas.map(f => f.id))
+    const rowsToDelete = enBase.current.filter(o => !seConservan.has(o.id))
 
-    if (editPlato.hasVariantes) {
-      // Variantes que sobreviven al guardado (no marcadas para quitar), en orden de
-      // render. El _idx (→ orden) se asigna sobre ESTA lista filtrada para que el orden
-      // quede contiguo, sin huecos dejados por las filas marcadas (que siguen en el array
-      // de edición pero no se persisten).
-      const sobrevivientes = editPlato.variantes
-        .filter(v => !v._pendingDelete)
-        .map((v, idx) => ({ ...v, _idx: idx }))
-
-      // formIds = ids que SE CONSERVAN. Excluye las marcadas → caen en rowsToDelete abajo.
-      const formIds = new Set(sobrevivientes.filter(v => v.id).map(v => v.id!))
-
-      rowsToInsert = sobrevivientes.filter(v => !v.id)
-
-      // Persistida que ya no está en el form (incluye las marcadas _pendingDelete, pues
-      // quedaron fuera de formIds) → borrar. Una sola derivación, sin doble conteo.
-      rowsToDelete = originalVariantes.filter(o => !formIds.has(o.id))
-
-      rowsToUpdate = sobrevivientes.filter(v => {
-        if (!v.id) return false
-        const orig = originalVariantes.find(o => o.id === v.id)
-        if (!orig) return false
-        const precioInt = parseInt(v.precio)
-        return (
-          v.nombre.trim() !== orig.nombre ||
-          precioInt !== orig.precio ||
-          v._idx !== orig.orden
-        )
-      })
-    } else {
-      // Toggle OFF — delete ALL original variantes regardless of in-memory state
-      rowsToInsert = []
-      rowsToUpdate = []
-      rowsToDelete = [...originalVariantes]
-    }
-
+    setFallo('')
+    setGuardando(true)
     if (rowsToDelete.length > 0) {
       const idsToDelete = rowsToDelete.map(r => r.id)
       const supabase = createClient()
@@ -204,18 +192,27 @@ function PlatoEditPanel({
         supabase.from('plato_ganador').select('*', { count: 'exact', head: true }).in('variante_id', idsToDelete),
         supabase.from('promo_platos').select('*', { count: 'exact', head: true }).in('variante_id', idsToDelete),
       ])
+      // Sin saber qué está vinculado no se borra: se perdería el aviso.
+      const errorVinculos = [combosQ, dia, ganador, promosQ].find(q => q.error)?.error
+      if (errorVinculos) {
+        console.error('Error al revisar los vínculos de las variantes:', errorVinculos)
+        setGuardando(false)
+        setFallo(NO_GUARDO)
+        return
+      }
       const combosCount = combosQ.count || 0
       const destacadosCount = (dia.count || 0) + (ganador.count || 0)
       const promosCount = promosQ.count || 0
       const refCount = combosCount + destacadosCount + promosCount
       if (refCount > 0) {
+        setGuardando(false)
         setCascadeWarning({
           rowsToDelete: rowsToDelete.map(r => ({ id: r.id, nombre: r.nombre })),
           combosCount,
           destacadosCount,
           promosCount,
           onConfirm: () => {
-            doSave(precioParaUpdate, rowsToInsert, rowsToUpdate, rowsToDelete)
+            doSave(precioParaUpdate, filas, rowsToDelete.map(r => r.id))
           },
           onCancel: () => {},
         })
@@ -223,98 +220,82 @@ function PlatoEditPanel({
       }
     }
 
-    await doSave(precioParaUpdate, rowsToInsert, rowsToUpdate, rowsToDelete)
+    await doSave(precioParaUpdate, filas, rowsToDelete.map(r => r.id))
   }
 
-  async function doSave(
-    precioParaUpdate: number,
-    rowsToInsert: { nombre: string; precio: string; _idx: number }[],
-    rowsToUpdate: { id?: string; nombre: string; precio: string; _idx: number }[],
-    rowsToDelete: { id: string; nombre: string; precio: number; orden: number }[],
-  ) {
-    // Snapshot sincrónico: nombre/descripcion/hasVariantes vienen del borrador confirmado
-    // (guardar ya llamó flushCampos antes de invocar esta función).
-    const editPlato = draftRef.current
+  async function doSave(precioParaUpdate: number, filas: FilaVariante[], idsABorrar: string[]) {
     setGuardando(true)
-    const supabase = createClient()
-
-    const originalDisponible = plato.disponible ?? true
-
-    if (editPlato.hasVariantes) {
-      await supabase.from('platos').update({ disponible: false }).eq('id', plato.id)
-    }
-
-    const { error: platoErr } = await supabase
-      .from('platos')
-      .update({
-        nombre: editPlato.nombre.trim(),
-        precio: precioParaUpdate,
-        descripcion: editPlato.descripcion.trim() || null,
-      })
-      .eq('id', plato.id)
-
-    if (platoErr) {
-      console.error('Error updating plato:', platoErr)
-      setGuardando(false)
-      if (editPlato.hasVariantes && originalDisponible) {
-        await supabase.from('platos').update({ disponible: true }).eq('id', plato.id)
-      }
-      return
-    }
-
-    if (rowsToDelete.length > 0) {
-      const { error } = await supabase
-        .from('plato_variantes')
-        .delete()
-        .in('id', rowsToDelete.map(r => r.id))
-      if (error) console.error('Error deleting variantes:', error)
-    }
-
-    for (const v of rowsToUpdate) {
-      const { error } = await supabase
-        .from('plato_variantes')
-        .update({
-          nombre: v.nombre.trim(),
-          precio: parseInt(v.precio),
-          orden: v._idx,
-        })
-        .eq('id', v.id!)
-      if (error) console.error('Error updating variante:', error)
-    }
-
-    if (rowsToInsert.length > 0) {
-      const inserts = rowsToInsert.map(v => ({
-        plato_id: plato.id,
-        nombre: v.nombre.trim(),
-        precio: parseInt(v.precio),
-        orden: v._idx,
-      }))
-      const { error } = await supabase
-        .from('plato_variantes')
-        .insert(inserts)
-      if (error) console.error('Error inserting variantes:', error)
-    }
-
-    if (editPlato.hasVariantes && originalDisponible) {
-      await supabase.from('platos').update({ disponible: true }).eq('id', plato.id)
-    }
-
+    const problema = await escribir(precioParaUpdate, filas, idsABorrar)
     await mutateCategoriasYPlatos()
     // Si se borraron variantes, su cascada en promo_platos/combo_platos pudo dejar promos
     // sin platos o combos incompletos — la limpieza (y su aviso) es de la página.
-    if (rowsToDelete.length > 0) {
+    if (idsABorrar.length > 0) {
       await onCascadeCleanup()
     }
-
     setGuardando(false)
+    if (problema) {
+      setFallo(problema)
+      // El panel se cerró durante el guardado: el aviso de aquí ya no se vería.
+      if (!panel.current) alert(problema.replace('Toca Guardar otra vez para activarlo.', 'Actívalo desde la lista.'))
+      return
+    }
     setGuardado(true)
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
+  }
+
+  // Los pasos en orden; el primero que falla corta y devuelve qué decir ('' = todo se
+  // guardó). Todos se pueden repetir: "Guardar" otra vez termina lo que faltó sin
+  // duplicar variantes.
+  async function escribir(precio: number, filas: FilaVariante[], idsABorrar: string[]): Promise<string> {
+    const editPlato = draftRef.current
+    const supabase = createClient()
+    const falla = (paso: string, error: unknown, texto: string) => {
+      console.error(`Error al guardar el plato (${paso}):`, error)
+      return texto
+    }
+
+    // Con variantes, el plato queda Agotado mientras se escriben: nadie pide a medias.
+    // Se recuerda en un ref porque tras un fallo la fila ya llega como Agotado.
+    if (editPlato.hasVariantes && (plato.disponible ?? true)) reactivar.current = true
+    const incompleto = reactivar.current ? `${NO_GUARDO} Mientras tanto, el plato puede aparecer Agotado.` : NO_GUARDO
+
+    // .select: con la sesión vencida la base no da error, solo cambia cero filas.
+    const p = await supabase.from('platos').update({
+      nombre: editPlato.nombre.trim(),
+      precio,
+      descripcion: editPlato.descripcion.trim() || null,
+      ...(editPlato.hasVariantes && { disponible: false }),
+    }).eq('id', plato.id).select('id')
+    if (p.error || !p.data?.length) return falla('plato', p.error, incompleto)
+
+    if (idsABorrar.length > 0) {
+      const { error } = await supabase.from('plato_variantes').delete().in('id', idsABorrar)
+      if (error) return falla('quitar variantes', error, incompleto)
+    }
+
+    if (filas.length > 0) {
+      // Anotar ANTES de escribir: si se guardan y se pierde la respuesta, quitarlas
+      // después del formulario tiene que borrarlas también de la base.
+      const ids = new Set(filas.map(f => f.id))
+      enBase.current = [...enBase.current.filter(o => !ids.has(o.id)), ...filas]
+      const { error } = await supabase.from('plato_variantes').upsert(filas, { onConflict: 'id' })
+      if (error) return falla('variantes', error, incompleto)
+    }
+
+    if (reactivar.current) {
+      const a = await supabase.from('platos').update({ disponible: true }).eq('id', plato.id).select('id')
+      if (a.error || !a.data?.length) {
+        return falla('activar', a.error, 'Los cambios se guardaron, pero el plato quedó Agotado. Toca Guardar otra vez para activarlo.')
+      }
+      reactivar.current = false
+    }
+    return ''
   }
 
   const errores = validarPlato(draft)
   const valido = Object.keys(errores).length === 0
   return (
-    <div style={{
+    <div ref={panel} style={{
       padding: '0 12px 14px', borderTop: '1px solid var(--border-light)',
       paddingTop: '14px', animation: 'fadeInUp 0.2s ease',
     }}>
@@ -473,6 +454,7 @@ function PlatoEditPanel({
           </div>
         )
       })()}
+      {fallo && <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '8px' }}>{fallo}</div>}
       <div style={{ display: 'flex', gap: '8px' }}>
         <Boton onClick={guardar} disabled={guardando || guardado}
           style={{ flex: 1, opacity: valido ? 1 : 0.5, cursor: valido ? 'pointer' : 'default' }}>
