@@ -266,6 +266,8 @@ export interface ProductoPedido {
   nombre: string
   cantidad: number
   precio: number
+  /** Lo cobrado por la línea (CIERRE 10b). Falta en los pedidos anteriores. */
+  subtotal?: number
 }
 
 export interface ConfigRestaurante {

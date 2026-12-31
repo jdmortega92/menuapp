@@ -2,6 +2,8 @@
 
 import useSWR from 'swr'
 import { createClient } from '@/lib/supabase-browser'
+import { claveMenu } from '@/lib/clavesMenu'
+import { leerHorarios } from '@/lib/lecturasMenu'
 
 export interface HorarioRestaurante {
   id: string
@@ -12,20 +14,11 @@ export interface HorarioRestaurante {
   cerrado: boolean
 }
 
-// Lanza si la lectura falla (CIERRE 9): [] SOLO si de verdad no hay horario.
-export async function fetchHorarios(restauranteId: string): Promise<HorarioRestaurante[]> {
-  const supabase = createClient()
-  const { data, error } = await supabase
-    .from('horarios')
-    .select('*')
-    .eq('restaurante_id', restauranteId)
-  if (error) throw error
-  return (data ?? []) as HorarioRestaurante[]
-}
+export const fetchHorarios = (restauranteId: string) => leerHorarios(createClient(), restauranteId)
 
 export function useHorarios(restauranteId: string | null | undefined) {
   return useSWR(
-    restauranteId ? ['horarios', restauranteId] : null,
+    restauranteId ? claveMenu.horarios(restauranteId) : null,
     () => fetchHorarios(restauranteId!),
     {
       revalidateOnFocus: true,

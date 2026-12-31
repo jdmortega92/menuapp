@@ -6,7 +6,10 @@ import { fechaColombia } from './fechas'
 import {
   DIAS_GRACIA, TEXTO_CUPO, TEXTO_LIMITE, compararOrden, enElLimite, finDeGracia, menuVisible, moverEnLista, siguienteOrden,
 } from './limiteGratis'
-import { clavesNoDisponibles, leerEstadoMenu } from './pedidoDisponible'
+import { fakeSupabase, type Respuesta } from '@/test/fakeSupabase'
+import { menuAhora } from './armarMenu'
+import { leerMenuVivo } from './lecturasMenu'
+import { clavesNoDisponibles } from './pedidoDisponible'
 import { LIMITE_GRATIS } from './planes'
 
 const cat = (id: string, extra: object = {}) => ({ id, ...extra })
@@ -114,29 +117,25 @@ describe('gracia: el código y la base dicen lo mismo', () => {
 describe('pedido abierto cuando el plan vence', () => {
   const AHORA = new Date(2026, 0, 14, 12, 0)
   const filas: Record<string, any[]> = {
-    // Llegan desordenadas a propósito.
     categorias: [cat('b', { orden: 1 }), cat('a', { orden: 0 })],
     platos: [...platos('b', 1).map(p => ({ ...p, orden: 0 })), ...platos('a', 11).map((p, orden) => ({ ...p, orden })).reverse()],
     combos: [{ id: 'combo', dias: null, combo_platos: [{ plato_id: 'a-1' }] }],
   }
-  const cliente = (rest: { data: any; error: any }) => ({
-    from: (t: string) => {
-      const q: any = { select: () => q, eq: () => q, abortSignal: async () => ({ data: [...filas[t]], error: null }) }
-      return q
-    },
-    rpc: () => ({ abortSignal: async () => rest }),
-  }) as any
+  // Las lecturas piden el orden a la base: el doble devuelve las filas ya ordenadas.
+  const cliente = (rest: Respuesta) => fakeSupabase(
+    (op) => op.tabla === 'menu_publico_por_slug' ? rest : op.tabla === 'config_restaurante' ? { data: { combos_activo: true }, error: null } : filas[op.tabla] && { data: [...filas[op.tabla]].sort(compararOrden), error: null },
+    undefined, { rpcTabla: true }).cliente
   const signal = new AbortController().signal
   const fuera = async (plan: string, en_gracia: boolean) =>
     clavesNoDisponibles(['a-1', 'a-11', 'b-1', 'combo'],
-      await leerEstadoMenu(cliente({ data: [{ plan, en_gracia }], error: null }), 'r', signal, 'slug'), AHORA)
+      menuAhora(await leerMenuVivo(cliente({ data: { id: 'r', plan, en_gracia }, error: null }), 'r', 'slug', signal), AHORA).estadoMenu, AHORA)
 
   it('Pro: todo se puede pedir', async () => { expect(await fuera('pro', false)).toEqual([]) })
   it('en gracia: los platos siguen; los combos, que son de Pro, no', async () => { expect(await fuera('gratis', true)).toEqual(['combo']) })
   it('Gratis: sale lo oculto', async () => { expect(await fuera('gratis', false)).toEqual(['a-11', 'b-1', 'combo']) })
   it('si no se pudo leer el plan, falla (no manda un pedido a ciegas)', async () => {
     const error = { message: 'sin red' }
-    await expect(leerEstadoMenu(cliente({ data: null, error }), 'r', signal, 'slug')).rejects.toBe(error)
+    await expect(leerMenuVivo(cliente({ data: null, error }), 'r', 'slug', signal)).rejects.toBe(error)
   })
 })
 

@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase-admin'
 import { completarBorrado } from '@/lib/cuenta/completarBorrado'
 import { CONTACTO_EMAIL } from '@/lib/contacto'
 import { EDAD_MINIMA_INTENTO_MS } from '@/lib/pagos/intentos'
+import { soltarCopiaMenu } from '@/lib/copiaMenu'
 
 // CIERRE 8 — ELIMINAR LA CUENTA. Reemplaza el borrado desde el navegador, que
 // ignoraba todos los errores y dejaba fotos y usuario.
@@ -49,7 +50,7 @@ export async function POST(request: Request) {
   const admin = createAdminClient()
   const { data: rest, error: errRest } = await admin
     .from('restaurantes')
-    .select('id')
+    .select('id, slug')
     .eq('usuario_id', user.id)
     .maybeSingle()
   if (errRest) {
@@ -93,6 +94,7 @@ export async function POST(request: Request) {
       console.error(`[${ETQ}] resultado inesperado restaurante=${rest.id}`)
       return sinTerminar()
     }
+    soltarCopiaMenu(rest.slug as string)
     console.info(`[${ETQ}] restaurante archivado y borrado restaurante=${rest.id}`)
   }
 

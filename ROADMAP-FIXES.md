@@ -498,10 +498,35 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 
 ## Items
 
+### CIERRE 10 - Menu publico rapido con la base dormida - EN CURSO
+- **Estado**: 2026-12-31. Codigo listo, sin commit ni deploy. No trae migraciones.
+- **Medido en produccion**: tras un rato sin visitas la primera carga tarda de 5 a 10 segundos y las siguientes cerca de 1. La instancia de Supabase tiene poca memoria.
+- **Hecho, copia del menu**:
+  - El servidor pinta el menu publico con una copia guardada (lib/copiaMenu). Se renueva cada 60 segundos y mientras tanto entrega la anterior. Se lee con la llave anonima y sin cookies.
+  - Solo se guarda un menu completo. Un fallo, una lectura a medias o "no existe" nunca se guardan.
+  - El navegador siempre relee la base al abrir. Si falla, se queda lo que esta en pantalla.
+  - Lo que depende de la hora o del dia se calcula en el navegador (hooks/useAhora): el HTML es el mismo a cualquier hora.
+  - La copia se borra al eliminar la cuenta, cuando el cron cambia un plan y cuando se aplica un pago.
+- **Hecho, pedidos**:
+  - Antes de enviar se releen disponibilidad, precios, promos, plan y numero de WhatsApp. Si un precio cambio, no se envia: el comensal ve el total nuevo y vuelve a tocar.
+  - Sin conexion no se envia. A los 5 segundos puede reintentar o enviar de todos modos, y el mensaje dice "(Precios y disponibilidad sin confirmar)".
+- **Hecho, lo demas**:
+  - Titulo, descripcion e imagen propios de cada restaurante al compartir el enlace (ruta /slug/imagen).
+  - El checklist del panel ya no se carga ni consulta nada en el menu publico.
+  - Sin direccion no sale el titulo "Ubicacion". El 2x1 dice "Lleva 2 y paga 1". MetodoPago dice una sola vez que no inicia ningun cobro.
+  - /completa-perfil toma la sesion solo de useAuth.
+- **Hecho, CIERRE 10b**:
+  - 2x1: se paga una unidad de cada dos, redondeando hacia arriba. Una sola unidad nunca sale a mitad de precio. Una sola cuenta (aCobrar, en lib/precioPedido) para la bandeja, el pedido, la revision y el mensaje. Con cantidad impar dice "Agrega otro y llevas 2 por el precio de 1".
+  - Fuentes: ya no se cargan de Google al abrir. Van en nuestro servidor con next/font y solo se precarga la de texto. El build necesita red para bajarlas.
+  - Fotos: primero el banner y los primeros 4 platos; las demas al acercarse, con su espacio reservado.
+- **Pendiente**:
+  - La primera visita despues de un deploy, o de un menu que nadie ha abierto, puede no tener copia y esperar a la base como antes.
+  - Peso del JavaScript del menu: solo medido, sin cambios.
+
 ### CIERRE 9 - Pagos listos para el primer cobro - EN CURSO
-- **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Migracion probada en una replica de produccion, sin correr en produccion. El freno sigue puesto: NEXT_PUBLIC_COBRO_AUTOMATICO sin definir. Cubre las etapas 1 y 2 de "ETAPAS PENDIENTES DESPUES DE 8b".
+- **Estado**: 2026-12-31. Commit 4617488, ya subido. La migracion corrio en produccion y sus comprobaciones pasaron. Smoke de pantallas pasado. Sigue abierto hasta probar el pago en sandbox. El freno sigue puesto: NEXT_PUBLIC_COBRO_AUTOMATICO sin definir. Cubre las etapas 1 y 2 de "ETAPAS PENDIENTES DESPUES DE 8b".
 - **ORDEN DE DESPLIEGUE**:
-  - 1. Migracion 20270101000000_pagos_cierre9.sql, ANTES del deploy. Solo agrega, no afecta el codigo que hoy esta en produccion. Sin ella el checkout nuevo responde 500.
+  - 1. Migracion 20270101000000_pagos_cierre9.sql, ANTES del deploy. Solo agrega, no afecta el codigo que hoy esta en produccion. Sin ella el checkout nuevo responde 500. HECHO.
   - 2. Sonda en sandbox, mejor antes del deploy: node --env-file=.env.local scripts/probar-wompi.mjs ID_DE_TRANSACCION. Dice si Wompi deja buscar un pago por su referencia.
   - 3. Deploy, con el freno puesto.
   - 4. Soltar el freno (etapa 3) solo si la sonda dice SIRVE, primero con el UUID de un solo restaurante y despues con true. Cada cambio exige redesplegar. Soltarlo cuando a ese restaurante le falten mas de 5 dias para vencer: si ya recibio el correo de que su plan no se renueva, se le cobraria despues de decirle que no. Antes de pasar a true, revisar lo mismo en todos los que tengan la renovacion encendida. Si no sirve, los pagos manuales abandonados no se cierran solos y cada uno frena el cobro automatico de ese restaurante. Probar tambien en sandbox un rechazo y un reintento en el mismo checkout.
@@ -531,8 +556,8 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
   - Horarios abiertos en dos pestanas: gana la ultima que guarda y pisa los dias que cambio la otra.
   - Si alguien cancela con un cobro en curso y despues se aprueba, no se aplica: llega una alerta para devolver el dinero.
 
-### CIERRE 8b-3 - Pulido antes de los pilotos - EN CURSO
-- **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Va en el MISMO commit que 8b y 8b-2 y no trae migraciones. Smoke manual pasado (gracia, limite, reordenar, pedido abierto, traduccion simulada, volver a Pro); los tres arreglos que salieron de el estan abajo.
+### CIERRE 8b-3 - Pulido antes de los pilotos - CLOSED
+- **Closed**: 2026-12-31. Mismo commit que 8b y 8b-2 (a47fa08), sin migraciones propias. Las dos de 8b ya corridas en produccion y la sonda paso. Smoke manual pasado (gracia, limite, reordenar, pedido abierto, traduccion simulada, volver a Pro); los tres arreglos que salieron de el estan abajo.
 - **Hecho**:
   - Abierto o cerrado: una sola regla (lib/horarioRestaurante), en hora de Colombia, para el encabezado del menu y la presentacion. Un horario que pasa de medianoche sigue abierto de madrugada. Cerrado dice cuando abre.
   - Si todas las categorias estan fuera de su horario, cualquier plan las muestra cerradas, con su horario. Nunca un menu en blanco. Con una abierta que tenga platos, las cerradas se ocultan como siempre.
@@ -548,8 +573,8 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
     - Un horario de 12:00 a.m. a 12:00 a.m. cuenta como "no abre". Para 24 horas hay que poner 12:00 a.m. a 11:59 p.m.
   - components/menu-publico/traductor.test.ts falla si dos textos quedan como hermanos en el menu publico.
 
-### CIERRE 8b-2 - Limite del plan Gratis - EN CURSO
-- **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Mismo commit que 8b.
+### CIERRE 8b-2 - Limite del plan Gratis - CLOSED
+- **Closed**: 2026-12-31. Mismo commit que 8b (a47fa08). Las dos migraciones de 8b ya corridas en produccion y la sonda paso.
 - **Hecho**:
   - En Gratis los clientes ven 1 categoria (la primera con platos) y sus primeros 10 platos. El dueno elige cuales con las flechas. Nada se borra: al pagar, todo vuelve.
   - 5 dias de gracia al vencer un plan pago, con aviso en /menu y dashboard y correo nuevo.
@@ -557,15 +582,15 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
   - Los platos ocultos siguen siendo legibles por la API. Aceptado: es informacion del menu, no personal.
   - Mover renumera, y dos platos o categorias con el mismo numero ya no cambian de lugar solos.
 
-### CIERRE 8b - Menu publico sin datos privados y a prueba de traductor - EN CURSO
-- **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Las dos migraciones pasaron en una replica de las politicas de produccion. La A ya corrio en produccion; falta la B.
+### CIERRE 8b - Menu publico sin datos privados y a prueba de traductor - CLOSED
+- **Closed**: 2026-12-31. Commit a47fa08. Las dos migraciones ya corridas en produccion y la sonda paso.
 - **ORDEN DE DESPLIEGUE**:
   - 1. Migracion A, 20261231000000_menu_publico_por_slug.sql, ANTES del deploy. HECHO.
-  - 2. Deploy.
-  - 3. Migracion B, 20261231000001_restaurantes_sin_lectura_publica.sql, AL DIA SIGUIENTE. Antes rompe las pestanas que sigan con el codigo viejo.
+  - 2. Deploy. HECHO.
+  - 3. Migracion B, 20261231000001_restaurantes_sin_lectura_publica.sql, AL DIA SIGUIENTE. Antes rompe las pestanas que sigan con el codigo viejo. HECHO.
   - Para volver atras: primero devolver las politicas de lectura, despues el codigo.
 - **Hecho**:
-  - El menu publico lee el restaurante con la funcion menu_publico_por_slug, sin dueno, vencimiento ni renovacion. Cierra ID-3 cuando corra la migracion B.
+  - El menu publico lee el restaurante con la funcion menu_publico_por_slug, sin dueno, vencimiento ni renovacion. Cierra ID-3.
   - Cada texto que cambia va como un solo string en su elemento: el traductor de Chrome ya no puede tumbar la pagina ni dejar totales viejos.
   - Confirmado: el registro nunca mira si un slug esta libre leyendo restaurantes. Inserta y detecta el choque por la restriccion de la base, asi que la migracion B no lo afecta.
 

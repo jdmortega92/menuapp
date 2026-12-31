@@ -15,8 +15,6 @@ export default function CompletaPerfilPage() {
   const router = useRouter()
   const [error, setError] = useState('')
   const [cargando, setCargando] = useState(false)
-  const [userEmail, setUserEmail] = useState('')
-  const [userName, setUserName] = useState('')
 
   // Datos del negocio
   const [nombre, setNombre] = useState('')
@@ -27,22 +25,17 @@ export default function CompletaPerfilPage() {
   const [whatsapp, setWhatsapp] = useState('')
 
 
+  // La sesión sale SOLO de useAuth (CIERRE 10): pedirla aquí también ponía dos
+  // lecturas a pelear por el mismo candado, y con la base lenta una fallaba.
+  const { usuario, restaurante: rest, cargando: cargandoAuth, errorRestaurante, sinRestaurante, mutateRestaurante } = useAuth()
+  const userEmail = usuario?.email ?? ''
+  const userName = usuario?.nombre || userEmail.split('@')[0]
+  const sinSesion = !cargandoAuth && !usuario
   useEffect(() => {
-    const supabase = createClient()
-    async function getUser() {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        setUserEmail(user.email || '')
-        setUserName(user.user_metadata?.full_name || user.email?.split('@')[0] || '')
-      } else {
-        router.push('/login')
-      }
-    }
-    getUser()
-  }, [router])
+    if (sinSesion) router.push('/login')
+  }, [sinSesion, router])
 
   // Quien ya tiene restaurante no tiene nada que completar (CIERRE 9).
-  const { restaurante: rest, errorRestaurante, sinRestaurante, mutateRestaurante } = useAuth()
   useEffect(() => {
     if (rest) router.replace('/dashboard')
   }, [rest, router])
@@ -61,18 +54,13 @@ export default function CompletaPerfilPage() {
       setError('El número de WhatsApp debe tener 10 dígitos y empezar con 3')
       return
     }
-    setCargando(true)
-
-    const supabase = createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-
-    if (!user) {
+    if (!usuario) {
       setError('Sesión expirada. Inicia sesión de nuevo.')
-      setCargando(false)
       return
     }
+    setCargando(true)
 
-    const resultado = await crearRestaurante(supabase, user.id, { nombre, tipo, tipoDetalle, ciudad, whatsapp })
+    const resultado = await crearRestaurante(createClient(), usuario.id, { nombre, tipo, tipoDetalle, ciudad, whatsapp })
     if (resultado === 'error') {
       setError('No pudimos guardar tu negocio. Revisa tu conexión e intenta de nuevo.')
       setCargando(false)

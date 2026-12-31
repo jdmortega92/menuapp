@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { makeCartKey } from './cart'
-import { clavesNoDisponibles, estadoDesdeMenu, leerEstadoMenu, nombresDeClaves, sinClaves } from './pedidoDisponible'
+import { fakeSupabase, type Respuesta } from '@/test/fakeSupabase'
+import { menuAhora } from './armarMenu'
+import { leerMenuVivo } from './lecturasMenu'
+import { clavesNoDisponibles, estadoDesdeMenu, nombresDeClaves, sinClaves } from './pedidoDisponible'
 
 // Miércoles 2026-01-14, 12:00 hora local.
 const MEDIODIA = new Date(2026, 0, 14, 12, 0)
@@ -78,16 +81,12 @@ describe('sinClaves / nombresDeClaves', () => {
   })
 })
 
-describe('leerEstadoMenu', () => {
-  function cliente(respuestas: Record<string, { data: any; error: any }>) {
-    return {
-      from: (tabla: string) => {
-        const q: any = { select: () => q, eq: () => q, abortSignal: () => Promise.resolve(respuestas[tabla]) }
-        return q
-      },
-    } as any
-  }
+describe('leerMenuVivo', () => {
+  const cliente = (respuestas: Record<string, Respuesta>) =>
+    fakeSupabase((op) => respuestas[op.tabla], undefined, { rpcTabla: true }).cliente
   const bien = {
+    menu_publico_por_slug: { data: { id: 'r1', plan: 'pro', en_gracia: false }, error: null },
+    config_restaurante: { data: { combos_activo: true }, error: null },
     categorias: { data: [{ id: 'cat', hora_inicio: null, hora_fin: null }], error: null },
     platos: { data: [
       { id: 'p1', categoria_id: 'cat', disponible: true, variantes: [{ id: 'v1' }] },
@@ -98,11 +97,11 @@ describe('leerEstadoMenu', () => {
   const signal = new AbortController().signal
 
   it('arma el estado con las filas de la base', async () => {
-    const leido = await leerEstadoMenu(cliente(bien), 'r1', signal)
+    const leido = menuAhora(await leerMenuVivo(cliente(bien), 'r1', 'slug', signal), MEDIODIA).estadoMenu
     expect(clavesNoDisponibles(['p1', 'p1__v1', 'p1__v2', 'p2', 'c1'], leido, MEDIODIA)).toEqual(['p1__v2', 'p2', 'c1'])
   })
-  it.each(['categorias', 'platos', 'combos'])('lanza si falla la lectura de %s', async (tabla) => {
+  it.each(['menu_publico_por_slug', 'categorias', 'platos', 'combos', 'promos', 'plato_del_dia', 'config_restaurante'])('lanza si falla la lectura de %s', async (tabla) => {
     const error = { message: 'sin red' }
-    await expect(leerEstadoMenu(cliente({ ...bien, [tabla]: { data: null, error } }), 'r1', signal)).rejects.toBe(error)
+    await expect(leerMenuVivo(cliente({ ...bien, [tabla]: { data: null, error } }), 'r1', 'slug', signal)).rejects.toBe(error)
   })
 })

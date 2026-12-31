@@ -2,6 +2,8 @@
 
 import useSWR, { SWRResponse } from 'swr'
 import { createClient } from '@/lib/supabase-browser'
+import { claveMenu } from '@/lib/clavesMenu'
+import { leerPlatoGanador } from '@/lib/lecturasMenu'
 
 export interface PlatoGanadorPublico {
   id: string
@@ -25,34 +27,6 @@ export interface PlatoGanadorAdmin {
   titulo: string
   descripcion: string | null
   activo: boolean
-}
-
-async function fetchPlatoGanadorPublic(restauranteId: string): Promise<PlatoGanadorPublico | null> {
-  const supabase = createClient()
-  const { data } = await supabase
-    .from('plato_ganador')
-    .select('*, platos(*, plato_variantes(*))')
-    .eq('restaurante_id', restauranteId)
-    .eq('activo', true)
-    .maybeSingle()
-
-  const pg = data as any
-  if (!pg?.platos) return null
-  const varianteId: string | null = pg.variante_id ?? null
-  const variantes: any[] = pg.platos.plato_variantes ?? []
-  const found = varianteId ? variantes.find((v: any) => v.id === varianteId) : null
-  const variante = found ? { id: found.id, nombre: found.nombre, precio: found.precio } : null
-  return {
-    id: pg.platos.id,
-    nombre: pg.platos.nombre,
-    precio: pg.platos.precio,
-    descripcion: pg.platos.descripcion ?? null,
-    foto_url: pg.platos.foto_url ?? null,
-    titulo: pg.titulo,
-    descripcionEspecial: pg.descripcion ?? null,
-    varianteId,
-    variante,
-  }
 }
 
 async function fetchPlatoGanadorAdmin(restauranteId: string): Promise<PlatoGanadorAdmin | null> {
@@ -81,11 +55,11 @@ const usePlatoGanadorImpl = (
 ) => {
   const includeInactive = !!options?.includeInactive
   return useSWR<PlatoGanadorPublico | PlatoGanadorAdmin | null>(
-    restauranteId ? ['plato-ganador', restauranteId, { includeInactive }] : null,
+    restauranteId ? claveMenu.ganador(restauranteId, includeInactive) : null,
     async () =>
       includeInactive
         ? fetchPlatoGanadorAdmin(restauranteId!)
-        : fetchPlatoGanadorPublic(restauranteId!),
+        : leerPlatoGanador(createClient(), restauranteId!),
     {
       revalidateOnFocus: true,
       dedupingInterval: 5000,

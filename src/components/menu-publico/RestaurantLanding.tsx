@@ -185,17 +185,17 @@ export default function RestaurantLanding({
           </div>
         )}
 
-        {/* Dirección */}
-        <div style={{ marginBottom: '20px' }}>
-          <div style={{
-            fontSize: '13px',
-            fontWeight: 500,
-            marginBottom: '10px',
-            color: 'var(--theme-text)',
-          }}>
-            Ubicación
-          </div>
-          {restaurante.direccion && (
+        {/* Dirección. Sin ella tampoco va el título. */}
+        {restaurante.direccion && (
+          <div style={{ marginBottom: '20px' }}>
+            <div style={{
+              fontSize: '13px',
+              fontWeight: 500,
+              marginBottom: '10px',
+              color: 'var(--theme-text)',
+            }}>
+              Ubicación
+            </div>
             <div onClick={() => window.open(`https://maps.google.com/?q=${encodeURIComponent(restaurante.direccion + ', ' + restaurante.ciudad)}`, '_blank')}
               className="tap-cta"
               style={{
@@ -215,8 +215,8 @@ export default function RestaurantLanding({
               </div>
               <span style={{ fontSize: '12px', color: color, fontWeight: 500 }}>Ver mapa →</span>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* WhatsApp info */}
         {whatsappActivo && (

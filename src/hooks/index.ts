@@ -6,6 +6,9 @@ import { estadoRestaurante } from '@/lib/estadoRestaurante'
 import type { Usuario, ConfigRestaurante } from '@/types'
 import { useRestauranteByUserId } from './data/useRestauranteByUserId'
 
+// Google guarda el nombre en full_name.
+const nombreDe = (m: { nombre?: string; full_name?: string } | undefined) => m?.nombre || m?.full_name || ''
+
 // ── useAuth: estado del usuario ──
 export function useAuth() {
   const [usuario, setUsuario] = useState<Usuario | null>(null)
@@ -27,7 +30,7 @@ export function useAuth() {
         setUsuario({
           id: user.id,
           email: user.email || '',
-          nombre: user.user_metadata?.nombre || '',
+          nombre: nombreDe(user.user_metadata),
           created_at: user.created_at,
         })
       }
@@ -45,7 +48,7 @@ export function useAuth() {
           setUsuario({
             id: session.user.id,
             email: session.user.email || '',
-            nombre: session.user.user_metadata?.nombre || '',
+            nombre: nombreDe(session.user.user_metadata),
             created_at: session.user.created_at,
           })
         } else {

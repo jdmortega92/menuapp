@@ -470,12 +470,7 @@ export default function MetodoPago({
                 </div>
               </>
             ) : (
-              <>
-                <div style={{ fontSize: '13px', fontWeight: 500 }}>Guarda tu Nequi</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '3px', lineHeight: 1.45 }}>
-                  Guardarlo no inicia ningún cobro.
-                </div>
-              </>
+              <div style={{ fontSize: '13px', fontWeight: 500 }}>Guarda tu Nequi</div>
             )}
 
             {/* El enrolamiento NO enciende la renovacion automatica: ese

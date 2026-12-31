@@ -252,7 +252,7 @@ function PlatoGanadorForm({
                 {platoPreview.nombre}{varianteLockedPreview ? ` · ${varianteLockedPreview.nombre}` : ''}
               </div>
               {config.descripcion && (
-                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px', fontStyle: 'italic' }}>
+                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px', fontFamily: 'var(--fuente-cursiva), system-ui, sans-serif', fontStyle: 'italic' }}>
                   "{config.descripcion}"
                 </div>
               )}

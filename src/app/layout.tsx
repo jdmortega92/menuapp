@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import './globals.css'
+import { clasesFuentes } from './fuentes'
 import OnboardingProvider from '@/components/OnboardingProvider'
 import ZonaTraduccion from '@/components/ZonaTraduccion'
 import { formatoPrecio } from '@/lib/precio'
@@ -16,7 +17,7 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="es">
+    <html lang="es" className={clasesFuentes}>
       <body>
         <ZonaTraduccion>
           {children}

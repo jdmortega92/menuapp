@@ -38,6 +38,7 @@ import { fallarCobroAutomatico } from '@/lib/pagos/cobroFallido'
 import { conciliarCobros, type ResumenConciliacion } from '@/lib/pagos/conciliarCobros'
 import type { FilaRevision } from '@/lib/pagos/conciliacion'
 import { completarBorrado } from '@/lib/cuenta/completarBorrado'
+import { soltarCopiaMenu } from '@/lib/copiaMenu'
 import type { Plan } from '@/types'
 
 // F4.b-2: EJECUTOR del ciclo de vida de la suscripcion. Lo invoca Vercel Cron
@@ -274,7 +275,7 @@ export async function GET(request: Request) {
   try {
     const { data: programados, error: errProgramados } = await admin
       .from('restaurantes')
-      .select('id, plan, plan_programado, fecha_cambio_programado, usuario_id, cobro_automatico, fue_pago, plan_expira')
+      .select('id, slug, plan, plan_programado, fecha_cambio_programado, usuario_id, cobro_automatico, fue_pago, plan_expira')
       .not('plan_programado', 'is', null)
       .lt('fecha_cambio_programado', hoy)
 
@@ -364,6 +365,7 @@ export async function GET(request: Request) {
           continue
         }
         resumen.aplicados++
+        soltarCopiaMenu(fila.slug as string)
 
         // Evidencia del desarme, con el MISMO peso que le da la ruta del opt-in:
         // toda salida del cobro automatico deja una fila REVOCADO en la bitacora
@@ -411,7 +413,7 @@ export async function GET(request: Request) {
   try {
     const { data: vencidos, error: errVencidos } = await admin
       .from('restaurantes')
-      .select('id, plan, plan_expira, usuario_id, cobro_automatico, fue_pago')
+      .select('id, slug, plan, plan_expira, usuario_id, cobro_automatico, fue_pago')
       .neq('plan', 'gratis')
       .not('plan_expira', 'is', null)
       .lt('plan_expira', hoy)
@@ -478,6 +480,7 @@ export async function GET(request: Request) {
           continue
         }
         resumen.expirados++
+        soltarCopiaMenu(fila.slug as string)
         await alertarCobroVencido(fila.id as string, fila.plan_expira as string, cobrosFila)
         if (fila.cobro_automatico === true) {
           await registrarRevocado(fila.id as string, 'plan_vencido')

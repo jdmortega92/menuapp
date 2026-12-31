@@ -44,7 +44,7 @@ describe('mensajePedido', () => {
     expect(msg).not.toContain('sin confirmar')
   })
   it('sin confirmar: la línea va al final', () => {
-    expect(mensajePedido({ ...base, sinConfirmar: true }).endsWith('\nTotal: $900\n(Disponibilidad sin confirmar)')).toBe(true)
+    expect(mensajePedido({ ...base, sinConfirmar: true }).endsWith('\nTotal: $900\n(Precios y disponibilidad sin confirmar)')).toBe(true)
   })
 })
 

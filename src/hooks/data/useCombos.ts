@@ -2,6 +2,8 @@
 
 import useSWR, { SWRResponse } from 'swr'
 import { createClient } from '@/lib/supabase-browser'
+import { claveMenu } from '@/lib/clavesMenu'
+import { leerCombos } from '@/lib/lecturasMenu'
 import type { DiaSemana, ComboPlatoRaw } from '@/types'
 
 export interface ComboPublico {
@@ -35,35 +37,7 @@ export interface ComboAdmin {
 }
 
 // Ambas lecturas lanzan si fallan: un fallo no es "sin combos".
-export async function fetchCombosPublic(restauranteId: string): Promise<ComboPublico[]> {
-  const supabase = createClient()
-  const { data, error } = await supabase
-    .from('combos')
-    .select('*, combo_platos(plato_id, variante_id, platos(nombre, precio))')
-    .eq('restaurante_id', restauranteId)
-    .eq('activo', true)
-    .order('created_at', { ascending: false })
-
-  if (error) throw error
-  return ((data ?? []) as any[]).map((c: any) => ({
-    id: c.id,
-    nombre: c.nombre,
-    descripcion: c.descripcion ?? null,
-    precio: c.precio,
-    precioIndividual: c.precio_individual,
-    platos: (c.combo_platos ?? []).map((cp: any) => cp.platos?.nombre || 'Plato'),
-    platosIds: (c.combo_platos ?? []).map((cp: any) => cp.plato_id),
-    comboPlatos: (c.combo_platos ?? []).map((cp: any) => ({
-      plato_id: cp.plato_id,
-      variante_id: cp.variante_id ?? null,
-      nombre: cp.platos?.nombre || '',
-      precioBase: cp.platos?.precio || 0,
-    })),
-    dias: (c.dias && c.dias.length > 0) ? c.dias as DiaSemana[] : null,
-    horario_inicio: c.horario_inicio ?? null,
-    horario_fin: c.horario_fin ?? null,
-  }))
-}
+export const fetchCombosPublic = (restauranteId: string) => leerCombos(createClient(), restauranteId)
 
 export async function fetchCombosAdmin(restauranteId: string): Promise<ComboAdmin[]> {
   const supabase = createClient()
@@ -90,7 +64,7 @@ const useCombosImpl = (
 ) => {
   const includeInactive = !!options?.includeInactive
   return useSWR<ComboPublico[] | ComboAdmin[]>(
-    restauranteId ? ['combos', restauranteId, { includeInactive }] : null,
+    restauranteId ? claveMenu.combos(restauranteId, includeInactive) : null,
     async () =>
       includeInactive
         ? fetchCombosAdmin(restauranteId!)

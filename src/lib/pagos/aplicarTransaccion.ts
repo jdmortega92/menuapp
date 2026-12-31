@@ -31,6 +31,7 @@ import { FILTRO_ORIGEN_APROBADO } from './cobroEstado'
 import { decidirCobroAutomatico } from './conciliacion'
 import { fallarCobroAutomatico, MARCA_REEMBOLSADO, type MarcaFallo } from './cobroFallido'
 import { cerrarIntento } from './intentos'
+import { soltarCopiaMenu } from '@/lib/copiaMenu'
 
 export type OrigenPago = 'webhook' | 'retorno' | 'conciliacion' | 'intentos'
 
@@ -129,7 +130,7 @@ async function aplicar(transaction: WompiTransaction, origen: OrigenPago): Promi
   // es una renovacion, y usuario_id como unica fuente valida del destinatario.
   const { data: restPrev, error: errRest } = await admin
     .from('restaurantes')
-    .select('plan, periodo_plan, plan_expira, plan_programado, usuario_id')
+    .select('slug, plan, periodo_plan, plan_expira, plan_programado, usuario_id')
     .eq('id', restauranteId)
     .maybeSingle()
   if (errRest) {
@@ -254,6 +255,8 @@ async function aplicar(transaction: WompiTransaction, origen: OrigenPago): Promi
     console.error(`[${etq}] aplicar_pago_aprobado devolvio un valor inesperado reference=${reference}: ${String(resultado)}`)
     return { tipo: 'error' }
   }
+  // El menú público deja de usar la copia con el plan anterior (CIERRE 10).
+  soltarCopiaMenu(restPrev.slug as string)
   await marcarCobroAutomaticoAprobado(admin, transaction, restauranteId, etq)
 
   // Email SOLO con 'aplicado' (quien aplico es quien avisa). No rompe el flujo

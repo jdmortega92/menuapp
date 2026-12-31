@@ -35,7 +35,10 @@ vi.mock('@/hooks/data/usePlatoGanador', () => ({ usePlatoGanador: () => swr('gan
 vi.mock('@/hooks/data/useConfigRestaurante', () => ({ useConfigRestaurante: () => swr('config') }))
 vi.mock('@/hooks/data/useHorarios', () => ({ useHorarios: () => swr('horarios') }))
 
-import MenuPublicoPage from '@/app/[slug]/page'
+import MenuPublicoPage from './MenuPublico'
+// renderToString pinta como el servidor, que no sabe la hora (CIERRE 10). Aquí se
+// revisa el menú ya en el navegador; copiaEnPantalla.test.ts revisa el del servidor.
+vi.mock('@/hooks/useAhora', () => ({ useAhora: () => new Date() }))
 import AvisoQuitados from './AvisoQuitados'
 import BandejaFlotante from './BandejaFlotante'
 import CalificarModal from './CalificarModal'
@@ -143,7 +146,7 @@ describe('ComboDetalleModal', () => {
 describe('PedidoModal', () => {
   const items = [
     { plato, cantidad: 1, cartKey: 'a' }, { plato, variante: variantes[0], cantidad: 2, cartKey: 'b' },
-    { plato, cantidad: 2, cartKey: 'c', promo: { precioUnitario: 9000, etiqueta: '2x1' } },
+    { plato, cantidad: 2, cartKey: 'c', promo: { precioUnitario: 18000, etiqueta: '2x1', dosPorUno: true } },
   ]
   const base: ComponentProps<typeof PedidoModal> = {
     ...tema, isOpen: true, onClose: nada, itemsPedido: items, totalPedido: 76000, nota: '', setNota: nada, onAgregar: nada, onQuitar: nada,
@@ -152,12 +155,17 @@ describe('PedidoModal', () => {
   }
   it.each<[string, Partial<ComponentProps<typeof PedidoModal>>, string]>([
     ['WhatsApp', {}, 'Pedir por WhatsApp'],
+    ['2x1 con una unidad', { itemsPedido: [{ ...items[2], cantidad: 1 }] }, 'Agrega otro y llevas 2 por el precio de 1'],
     ['revisando', { estadoEnvio: 'revisando' }, 'Confirmando disponibilidad'],
     ['sin confirmar', { estadoEnvio: 'sin-confirmar' }, 'Enviar de todos modos'],
     ['falló la configuración', { errorWhatsapp: true }, 'No pudimos cargar el WhatsApp'],
     ['en caja', { whatsappActivo: false }, 'Muestra este resumen en caja'],
     ['QR con mesa', { esQR: true, qrMesa: 'mesa4' }, 'Mesa 4 · '],
     ['con quitados', { quitados: { nombres: ['Jugo'], alEnviar: true } }, 'Revisa el nuevo total'],
+    ['cambiaron los precios al enviar', { quitados: { nombres: [], alEnviar: true, precios: true } }, 'Los precios cambiaron'],
+    ['cambiaron los precios y salió algo', { quitados: { nombres: ['Jugo'], alEnviar: false, precios: true } }, 'Los precios cambiaron'],
+    ['QR sin poder leer los precios', { esQR: true, estadoEnvio: 'sin-revisar' }, 'Pregunta el total antes de pagar'],
+    ['caja sin poder leer los precios', { whatsappActivo: false, estadoEnvio: 'sin-revisar' }, 'Pregunta el total antes de pagar'],
     ['vacío', { itemsPedido: [], quitados: { nombres: ['Jugo'], alEnviar: false } }, 'Ya no queda nada disponible'],
   ])('%s', (_, extra, debeVerse) => { revisar(PedidoModal, { ...base, ...extra }, debeVerse) })
 })
@@ -214,6 +222,10 @@ describe('RestaurantLanding', () => {
     ['abierto', { abierto: true, detalle: 'Cierra a las 9:00 p.m.' }, 'Abierto'],
     ['cerrado', { abierto: false, detalle: 'Abre el lunes a las 8:00 a.m.' }, 'Abre el lunes'],
   ])('%s', (_, estado, debeVerse) => { revisar(RestaurantLanding, { ...base, estado }, debeVerse) })
+  it('sin dirección: tampoco sale el título "Ubicación"', () => {
+    expect(revisar(RestaurantLanding, { ...base, estado: null }, 'Calle 1')).toContain('Ubicación')
+    expect(revisar(RestaurantLanding, { ...base, restaurante: { ...restaurante, direccion: null }, estado: null }, 'Bogotá')).not.toContain('Ubicación')
+  })
   it('sin horarios: no dice nada de abierto o cerrado', () => {
     expect(revisar(RestaurantLanding, { ...base, horariosRest: [], estado: null }, 'Bogotá')).not.toMatch(/Abierto|Cerrado/)
   })

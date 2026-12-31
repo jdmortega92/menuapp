@@ -53,7 +53,7 @@ export default function PlatoGanadorHero({
             overflow: 'hidden',
           }}>
             {esBasicoPublico && platoGanador.foto_url ? (
-              <img src={platoGanador.foto_url} alt={platoGanador.nombre} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <img fetchPriority="high" src={platoGanador.foto_url} alt={platoGanador.nombre} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             ) : (
               <span style={{ fontSize: '20px', fontWeight: 500, color: 'var(--ganador-tinta)' }}>{platoGanador.nombre?.charAt(0)}</span>
             )}
@@ -76,6 +76,7 @@ export default function PlatoGanadorHero({
                 fontSize: '11px',
                 color: 'var(--ganador-texto-muted)',
                 marginTop: '2px',
+                fontFamily: 'var(--fuente-cursiva), system-ui, sans-serif',
                 fontStyle: 'italic',
                 overflowWrap: 'break-word',
                 overflow: 'hidden',

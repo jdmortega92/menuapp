@@ -507,7 +507,7 @@ function PromoForm({
             </div>
             {promo.tipo === 'dos_por_uno' ? (
               <div style={{ fontSize: '12px', color: 'var(--text-primary)' }}>
-                Compra 2 lleva 1 gratis (ahorro 50% en el segundo)
+                Lleva 2 y paga 1
               </div>
             ) : (
               platosSeleccionados.map(({ plato, precioBase, varianteNombre }) => {

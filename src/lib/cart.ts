@@ -1,8 +1,8 @@
 // Cart key codec + helpers de precio del menú público.
 //
 // CONTRATO de source-tag: source 'dia'/'ganador' en la cart key ⇒ precio
-// CONGELADO al agregar (preciosPromo), nunca recalculado; keys sin source
-// re-derivan promo en vivo (BL.27).
+// CONGELADO al agregar (preciosPromo); solo cambia si al revisar el pedido contra la
+// base ya no es ese (lib/precioPedido). Keys sin source re-derivan promo en vivo (BL.27).
 
 // F8.4 — Cart key helpers
 // Plain UUIDs for combos and platos without variantes; composite

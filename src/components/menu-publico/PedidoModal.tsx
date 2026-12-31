@@ -7,8 +7,9 @@ import Modal from '@/components/ui/Modal'
 import ErrorCarga from '@/components/ui/ErrorCarga'
 import AvisoQuitados from '@/components/menu-publico/AvisoQuitados'
 import { formatoPesos } from '@/lib/precio'
+import { faltaUnoDelDosPorUno, subtotalDe, type LineaPedido } from '@/lib/precioPedido'
 import { textoSobre } from '@/lib/temaColor'
-import type { EstadoEnvio } from '@/hooks/useCart'
+import type { CambiosPedido, EstadoEnvio } from '@/hooks/useCart'
 
 // Botón de ancho completo del pie, con los colores del tema.
 const estiloBotonPie: CSSProperties = {
@@ -29,6 +30,16 @@ const estiloBotonPie: CSSProperties = {
 // mostrar al mesero; web con la configuración sin cargar → reintentar; web con
 // WhatsApp activo → pedir por WhatsApp (onPedir NO cierra el modal, igual que
 // siempre); web sin WhatsApp → mostrar en caja.
+/** Al mesero y en caja nada se envía: si no se pudo leer la base, el total en pantalla
+ *  puede ser viejo y hay que decirlo ahí mismo (CIERRE 10). */
+function PreciosSinConfirmar() {
+  return (
+    <div role="alert" style={{ fontSize: '13px', color: 'var(--theme-text)', marginBottom: '12px' }}>
+      No pudimos confirmar los precios. Pregunta el total antes de pagar.
+    </div>
+  )
+}
+
 export default function PedidoModal({
   isOpen,
   onClose,
@@ -54,7 +65,7 @@ export default function PedidoModal({
 }: {
   isOpen: boolean
   onClose: () => void
-  itemsPedido: Array<{ plato: any; variante?: any; cantidad: number; promo?: { precioUnitario: number; etiqueta: string }; cartKey: string }>
+  itemsPedido: LineaPedido[]
   totalPedido: number
   nota: string
   setNota: (v: string) => void
@@ -72,8 +83,8 @@ export default function PedidoModal({
   onReintentarWhatsapp: () => Promise<unknown>
   estadoEnvio: EstadoEnvio
   onEnviarSinConfirmar: () => void
-  /** Lo que salió del pedido por no estar disponible, hasta "Entendido". */
-  quitados: { nombres: string[]; alEnviar: boolean }
+  /** Lo que salió del pedido o cambió de precio, hasta "Entendido". */
+  quitados: CambiosPedido
   onEntendido: () => void
 }) {
   const vacio = itemsPedido.length === 0
@@ -106,10 +117,10 @@ export default function PedidoModal({
         </div>
       ) : (
       <div style={{ padding: '16px 20px' }}>
-        {quitados.nombres.length > 0 && (
-          <AvisoQuitados nombres={quitados.nombres} alEnviar={quitados.alEnviar} onEntendido={onEntendido} />
+        {(quitados.nombres.length > 0 || quitados.precios) && (
+          <AvisoQuitados nombres={quitados.nombres} alEnviar={quitados.alEnviar} precios={quitados.precios} onEntendido={onEntendido} />
         )}
-        {itemsPedido.map((item: any) => (
+        {itemsPedido.map((item) => (
           <div key={item.cartKey} style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -131,10 +142,15 @@ export default function PedidoModal({
                 color: 'var(--theme-text-muted)',
                 fontFamily: 'var(--theme-font-body)',
               }}>
-                {item.promo ? (
+                {item.promo?.dosPorUno ? (
+                  <><span style={{ marginRight: '4px' }}>{`${formatoPesos(item.promo.precioUnitario)} c/u`}</span><span style={{ fontSize: '10px', color: 'var(--tema-ok)' }}>{`(${item.promo.etiqueta})`}</span></>
+                ) : item.promo ? (
                   <><span style={{ textDecoration: 'line-through', marginRight: '4px' }}>{formatoPesos(item.variante ? item.variante.precio : item.plato.precio)}</span><span style={{ color: color, fontWeight: 500, marginRight: '4px' }}>{`${formatoPesos(item.promo.precioUnitario)} c/u`}</span><span style={{ fontSize: '10px', color: 'var(--tema-ok)' }}>{`(${item.promo.etiqueta})`}</span></>
                 ) : <span>{`${formatoPesos(item.variante ? item.variante.precio : item.plato.precio)} c/u`}</span>}
               </div>
+              {faltaUnoDelDosPorUno(item.cantidad, item.promo?.dosPorUno) && (
+                <div style={{ fontSize: '12px', fontWeight: 500, color: 'var(--tema-ok)', marginTop: '2px' }}>Agrega otro y llevas 2 por el precio de 1</div>
+              )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <button type="button" onClick={() => onQuitar(item.cartKey)} aria-label="Quitar uno" className="tap-control tap-target-44" style={{
@@ -169,7 +185,7 @@ export default function PedidoModal({
               color: 'var(--theme-text)',
               fontFamily: 'var(--theme-font-body)',
             }}>
-              {formatoPesos((item.promo ? item.promo.precioUnitario : (item.variante ? item.variante.precio : item.plato.precio)) * item.cantidad)}
+              {formatoPesos(subtotalDe(item))}
             </div>
           </div>
         ))}
@@ -200,6 +216,7 @@ export default function PedidoModal({
         </div>
         {esQR ? (
           <div style={{ marginTop: '16px', textAlign: 'center' }}>
+            {estadoEnvio === 'sin-revisar' && <PreciosSinConfirmar />}
             <div style={{
               background: 'var(--theme-text)',
               color: 'var(--theme-bg)',
@@ -219,7 +236,7 @@ export default function PedidoModal({
           </div>
         ) : whatsappActivo && estadoEnvio === 'sin-confirmar' ? (
           <div role="alert" style={{ marginTop: '16px', textAlign: 'center' }}>
-            <div style={{ fontSize: '13px', color: 'var(--theme-text)', marginBottom: '12px' }}>No pudimos confirmar si todo está disponible.</div>
+            <div style={{ fontSize: '13px', color: 'var(--theme-text)', marginBottom: '12px' }}>No pudimos confirmar los precios ni si todo está disponible.</div>
             <button type="button" onClick={onPedir} className="tap-cta" style={estiloBotonPie}>Reintentar</button>
             <button type="button" onClick={onEnviarSinConfirmar} className="tap-cta" style={{
               ...estiloBotonPie,
@@ -239,12 +256,13 @@ export default function PedidoModal({
               cursor: revisando ? 'default' : 'pointer',
               opacity: revisando ? 0.6 : 1,
             }}>
-              {revisando ? 'Confirmando disponibilidad...' : 'Pedir por WhatsApp'}
+              {revisando ? 'Confirmando disponibilidad y precios...' : 'Pedir por WhatsApp'}
             </button>
             <div style={{ fontSize: '11px', color: 'var(--theme-text-subtle)', marginTop: '8px' }}>Se abrirá WhatsApp con tu pedido listo</div>
           </div>
         ) : (
           <div style={{ marginTop: '16px', textAlign: 'center' }}>
+            {estadoEnvio === 'sin-revisar' && <PreciosSinConfirmar />}
             <div style={{
               background: 'var(--theme-text)',
               color: 'var(--theme-bg)',

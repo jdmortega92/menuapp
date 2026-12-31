@@ -1,7 +1,5 @@
-import type { createClient } from '@/lib/supabase-browser'
 import { parseCartKey } from '@/lib/cart'
 import { isCurrentlyVisible } from '@/lib/visibility'
-import { compararOrden, menuVisible } from '@/lib/limiteGratis'
 
 // ── Qué líneas del pedido se pueden servir AHORA (CIERRE 7b, C-07) ──
 // Regla PURA y única. La usan el menú (para no ofrecer lo agotado), el aviso de
@@ -92,43 +90,4 @@ export function estadoDesdeMenu(categorias: any[], combos: any[]): EstadoMenu {
       platosIds: c.platosIds ?? [],
     }])),
   }
-}
-
-/** Lectura DIRECTA de la base, sin SWR: el menú abierto puede llevar minutos sin
- *  refrescarse. Lanza si cualquiera de las lecturas falla. Con `slug` lee también
- *  el plan de AHORA, que pudo vencer con el menú abierto: lo que oculta el límite
- *  de Gratis (y los combos, que son de Pro) deja de poderse pedir (CIERRE 8b-2). */
-export async function leerEstadoMenu(
-  supabase: ReturnType<typeof createClient>,
-  restauranteId: string,
-  signal: AbortSignal,
-  slug?: string,
-): Promise<EstadoMenu> {
-  const [cats, platos, combos, rest] = await Promise.all([
-    supabase.from('categorias').select('id, orden, created_at, hora_inicio, hora_fin')
-      .eq('restaurante_id', restauranteId).abortSignal(signal),
-    supabase.from('platos').select('id, orden, created_at, categoria_id, disponible, variantes:plato_variantes(id)')
-      .eq('restaurante_id', restauranteId).abortSignal(signal),
-    supabase.from('combos').select('id, dias, horario_inicio, horario_fin, combo_platos(plato_id)')
-      .eq('restaurante_id', restauranteId).eq('activo', true).abortSignal(signal),
-    slug ? supabase.rpc('menu_publico_por_slug', { p_slug: slug }).abortSignal(signal) : null,
-  ])
-  const error = cats.error ?? platos.error ?? combos.error ?? rest?.error
-  if (error) throw error
-
-  // Sin slug, o sin fila, no hay plan que aplicar.
-  const actual = (rest?.data as { plan: string; en_gracia: boolean }[] | null | undefined)?.[0]
-  const visible = menuVisible({
-    categorias: ((cats.data ?? []) as any[]).sort(compararOrden),
-    platos: ((platos.data ?? []) as any[]).sort(compararOrden),
-    plan: actual?.plan,
-    enGracia: actual ? actual.en_gracia : true,
-  })
-  const conCombos = !actual || actual.plan === 'pro'
-  return estadoDesdeMenu(
-    visible.categorias.map((c: any) => ({ ...c, platos: visible.platos.filter(p => p.categoria_id === c.id) })),
-    conCombos
-      ? (combos.data ?? []).map((c: any) => ({ ...c, platosIds: (c.combo_platos ?? []).map((cp: any) => cp.plato_id) }))
-      : [],
-  )
 }

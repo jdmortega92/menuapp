@@ -2,6 +2,8 @@
 
 import useSWR, { SWRResponse } from 'swr'
 import { createClient } from '@/lib/supabase-browser'
+import { claveMenu } from '@/lib/clavesMenu'
+import { leerPromos } from '@/lib/lecturasMenu'
 import type { TipoPromo, DiaSemana } from '@/types'
 
 export interface PromoPublica {
@@ -32,31 +34,7 @@ export interface PromoAdmin {
 }
 
 // Ambas lecturas lanzan si fallan: un fallo no es "sin promociones".
-export async function fetchPromosPublic(restauranteId: string): Promise<PromoPublica[]> {
-  const supabase = createClient()
-  const { data, error } = await supabase
-    .from('promos')
-    .select('*, promo_platos(plato_id, variante_id, platos(nombre))')
-    .eq('restaurante_id', restauranteId)
-    .eq('activo', true)
-    .order('created_at', { ascending: false })
-
-  if (error) throw error
-  return ((data ?? []) as any[]).map((p) => ({
-    id: p.id,
-    nombre: p.nombre,
-    descripcion: p.descripcion ?? null,
-    tipo: p.tipo as TipoPromo,
-    valor: p.valor ?? null,
-    dias: (p.dias ?? []) as DiaSemana[],
-    platos: (p.promo_platos ?? []).map((pp: any) => pp.platos?.nombre || 'Plato'),
-    platosIds: (p.promo_platos ?? []).map((pp: any) => pp.plato_id),
-    promoPlatos: (p.promo_platos ?? []).map((pp: any) => ({
-      plato_id: pp.plato_id,
-      variante_id: pp.variante_id ?? null,
-    })),
-  }))
-}
+export const fetchPromosPublic = (restauranteId: string) => leerPromos(createClient(), restauranteId)
 
 export async function fetchPromosAdmin(restauranteId: string): Promise<PromoAdmin[]> {
   const supabase = createClient()
@@ -83,7 +61,7 @@ const usePromosImpl = (
 ) => {
   const includeInactive = !!options?.includeInactive
   return useSWR<PromoPublica[] | PromoAdmin[]>(
-    restauranteId ? ['promos', restauranteId, { includeInactive }] : null,
+    restauranteId ? claveMenu.promos(restauranteId, includeInactive) : null,
     async () =>
       includeInactive
         ? fetchPromosAdmin(restauranteId!)

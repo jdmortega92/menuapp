@@ -24,3 +24,6 @@ export function mostrarFotosPublico(plan: Plan, fuePago: boolean): boolean {
   if (plan === 'basico' || plan === 'pro') return true
   return !fuePago
 }
+
+/** Logo y banner: solo planes pagos (el esBasicoPublico del menú). */
+export const mostrarLogoPublico = (plan: Plan): boolean => plan === 'basico' || plan === 'pro'

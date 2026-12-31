@@ -24,6 +24,7 @@ export default function PlatoCard({
   platoDia,
   color,
   mostrarFotos,
+  fotoPrimero = false,
   calificacionesActivo,
   discountInfoCard,
   has2x1Card,
@@ -40,6 +41,8 @@ export default function PlatoCard({
   /** Fotos de platos visibles (STRATEGIC.2, lib/fotosGate): pagos siempre;
    *  gratis solo cuentas nunca-pagas. Antes era esBasicoPublico. */
   mostrarFotos: boolean
+  /** De los primeros del listado: su foto se pide ya. Las demás, al acercarse. */
+  fotoPrimero?: boolean
   calificacionesActivo: boolean | undefined
   discountInfoCard: (plato: any) => { min: number; max: number; applies: boolean }
   has2x1Card: (plato: any) => boolean
@@ -80,7 +83,8 @@ export default function PlatoCard({
         overflow: 'hidden',
       }}>
         {mostrarFotos && plato.foto_url ? (
-          <img src={plato.foto_url} alt={plato.nombre} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          // loading va ANTES de src: al revés, algunos navegadores empiezan a bajarla igual.
+          <img loading={fotoPrimero ? 'eager' : 'lazy'} fetchPriority={fotoPrimero ? 'high' : 'auto'} width={64} height={64} src={plato.foto_url} alt={plato.nombre} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
         ) : plato.nombre.charAt(0)}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>

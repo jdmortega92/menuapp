@@ -1,4 +1,5 @@
 import { formatoPrecio } from '@/lib/precio'
+import { aCobrar, type PromoLinea } from '@/lib/precioPedido'
 
 // ── Piezas del envío por WhatsApp (CIERRE 7b) ──
 // Sin React, para poder probarlas: límite de tiempo, texto del mensaje, pestaña
@@ -28,6 +29,7 @@ export interface LineaMensaje {
   cantidad: number
   precioUnitario: number
   etiqueta: string | null
+  dosPorUno?: boolean
 }
 
 export function mensajePedido({ restauranteNombre, lineas, nota, total, sinConfirmar }: {
@@ -37,12 +39,15 @@ export function mensajePedido({ restauranteNombre, lineas, nota, total, sinConfi
   total: number
   sinConfirmar: boolean
 }): string {
-  const detalle = lineas.map(l =>
-    `- ${l.cantidad} ${l.nombre}${l.etiqueta ? ` (${l.etiqueta})` : ''} $${formatoPrecio(l.precioUnitario * l.cantidad)}`)
+  const detalle = lineas.map(l => {
+    // Una sola unidad de un 2x1 se cobra completa: decir "2x1" ahí confundiría.
+    const etiqueta = l.dosPorUno && l.cantidad < 2 ? null : l.etiqueta
+    return `- ${l.cantidad} ${l.nombre}${etiqueta ? ` (${etiqueta})` : ''} $${formatoPrecio(aCobrar(l.precioUnitario, l.cantidad, l.dosPorUno))}`
+  })
   let msg = `Hola! Vi tu menú en ${restauranteNombre} y quiero pedir:\n${detalle.join('\n')}`
   if (nota) msg += `\nNota: ${nota}`
   msg += `\nTotal: $${formatoPrecio(total)}`
-  if (sinConfirmar) msg += '\n(Disponibilidad sin confirmar)'
+  if (sinConfirmar) msg += '\n(Precios y disponibilidad sin confirmar)'
   return msg
 }
 
@@ -99,7 +104,7 @@ export async function irAWhatsApp(
 // congelado y no debe reaparecer al otro día.
 export interface PedidoGuardado {
   pedido: Record<string, number>
-  preciosPromo: Record<string, { precioUnitario: number; etiqueta: string }>
+  preciosPromo: Record<string, PromoLinea>
   nombres: Record<string, string>
   nota: string
 }

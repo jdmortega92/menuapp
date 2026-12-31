@@ -20,6 +20,8 @@ export function fakeSupabase(
     rpc?: (nombre: string, args: Record<string, unknown>) => Promise<Respuesta>
     deleteUser?: (id: string) => Promise<Respuesta>
     storage?: unknown
+    /** rpc(nombre) responde como una tabla con ese nombre, encadenable (CIERRE 10). */
+    rpcTabla?: boolean
   } = {}
 ) {
   const ops: Op[] = []
@@ -28,7 +30,7 @@ export function fakeSupabase(
     ops.push(op)
     const resolver = () => Promise.resolve(responder(op) ?? { data: null, error: null })
     const q: Record<string, unknown> = {}
-    for (const f of ['eq', 'neq', 'is', 'not', 'in', 'or', 'lt', 'lte', 'gt', 'gte', 'order', 'limit']) {
+    for (const f of ['eq', 'neq', 'is', 'not', 'in', 'or', 'lt', 'lte', 'gt', 'gte', 'order', 'limit', 'abortSignal']) {
       q[f] = (...a: unknown[]) => {
         op.filtros.push(`${f}:${a.map(String).join('|')}`)
         return q
@@ -45,7 +47,7 @@ export function fakeSupabase(
   }
   const cliente = {
     from,
-    rpc: extra.rpc ?? (async () => ({ data: 'aplicado', error: null })),
+    rpc: extra.rpcTabla ? from : extra.rpc ?? (async () => ({ data: 'aplicado', error: null })),
     storage: extra.storage,
     auth: {
       getUser: async () => ({ data: { user: usuario }, error: null }),

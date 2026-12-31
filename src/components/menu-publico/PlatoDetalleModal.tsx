@@ -10,6 +10,7 @@ import { createClient } from '@/lib/supabase-browser'
 import { makeCartKey } from '@/lib/cart'
 import { fechaColombia } from '@/lib/fechas'
 import { formatoPesos } from '@/lib/precio'
+import { aCobrar, pasoDeCantidad } from '@/lib/precioPedido'
 import { getSessionId } from '@/lib/analytics'
 import { textoSobre } from '@/lib/temaColor'
 
@@ -152,7 +153,10 @@ export default function PlatoDetalleModal({
   const cartKeySource = esPlatoDelDiaPrecio ? 'dia' : (modo === 'ganador' ? 'ganador' : undefined)
   const cartKey = makeCartKey(plato.id, (tieneVariantes && varianteSeleccionadaId) ? varianteSeleccionadaId : undefined, cartKeySource)
   const cantidadActual = pedido[cartKey] || 0
-  const cantidadMostrar = cantidadActual || 1
+  // Lo que entra con el primer toque: dos si es 2x1 (el ganador va de a uno, como en useCart).
+  const es2x1 = !esPlatoDelDiaPrecio && has2x1(plato.id, varianteSeleccionadaId ?? null)
+    && !(effDiscount(plato.id, varianteSeleccionadaId ?? null) > 0)
+  const cantidadMostrar = cantidadActual || pasoDeCantidad(0, es2x1 && !cartKeySource)
 
   return (
     <>
@@ -182,7 +186,7 @@ export default function PlatoDetalleModal({
         overflow: 'hidden',
       }}>
         {mostrarFotos && plato.foto_url ? (
-          <img src={plato.foto_url} alt={plato.nombre} style={{ display: 'block', width: '100%', height: 'auto', maxHeight: '60vh', objectFit: 'contain' }} />
+          <img src={plato.foto_url} alt={plato.nombre} width={800} height={600} style={{ display: 'block', width: '100%', height: 'auto', maxHeight: '60vh', objectFit: 'contain' }} />
         ) : (
           <span style={{ fontSize: '60px', fontWeight: 500, color: color, opacity: 0.3 }}>{plato.nombre.charAt(0)}</span>
         )}
@@ -631,11 +635,8 @@ export default function PlatoDetalleModal({
             } else if (pct > 0) {
               const precioDesc = Math.round(base * (1 - pct / 100))
               label = `Agregar ${formatoPesos(cantidadMostrar * precioDesc)}`
-            } else if (has2x1(plato.id, varianteSeleccionadaId ?? null)) {
-              // 2x1: precio plano (lo que se paga por las 2 unidades que entran en
-              // el primer add) + sufijo. NO multiplicar por cantidadMostrar (sobre-
-              // estimaría si ya hay qty 2/4 en el carrito).
-              label = `Agregar ${formatoPesos(base)} · 2x1`
+            } else if (es2x1) {
+              label = `Agregar ${formatoPesos(aCobrar(base, cantidadMostrar, true))} · 2x1`
             } else {
               label = `Agregar ${formatoPesos(cantidadMostrar * base)}`
             }
