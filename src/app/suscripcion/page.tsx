@@ -6,7 +6,7 @@ import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
 import ErrorCarga from '@/components/ui/ErrorCarga'
 import MetodoPago from '@/components/suscripcion/MetodoPago'
-import { estadoRenovacion, type EstadoRenovacion } from '@/lib/renovacion'
+import { estadoRenovacion, textoCobroSinResolver, type EstadoRenovacion } from '@/lib/renovacion'
 import { textoErrorConfirmacion } from '@/lib/retornoPago'
 import ConfirmarEliminar from '@/components/menu-admin/ConfirmarEliminar'
 import Modal from '@/components/ui/Modal'
@@ -14,6 +14,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks'
 import { useFuentePago } from '@/hooks/data/useFuentePago'
+import { useCobrosPeriodo } from '@/hooks/data/useCobrosPeriodo'
 import { formatoPrecio } from '@/lib/precio'
 import { LISTA_PLANES, PLANES, ahorroAnual, precioDe, type Periodo } from '@/lib/planes'
 import { fechaColombia, fechaLargaColombia } from '@/lib/fechas'
@@ -128,6 +129,9 @@ export default function SuscripcionPage() {
   // una segunda consulta ni una segunda fuente de verdad — las dos pintan la
   // misma fila.
   const { data: fuentePago, error: errorFuente } = useFuentePago(rest?.id)
+  // CIERRE 9: los cobros del periodo, tambien los de un metodo ya quitado. Sin
+  // esta lectura no se sabe si hay uno en curso: cuenta como "no sé".
+  const { data: cobrosPeriodo, error: errorCobros } = useCobrosPeriodo(rest?.id)
   // RENOVACION AUTOMATICA REAL, evaluada POR FILA. Exige las DOS cosas: el
   // opt-in del usuario Y una fuente contra la cual cobrar. Un solo flag para
   // todo el mundo seria mentirle a la mitad, y las dos mentiras posibles duelen
@@ -135,9 +139,9 @@ export default function SuscripcionPage() {
   // alguien en gratis sin avisar, y negar una que SI va a ocurrir es un cobro
   // sorpresa. Es exactamente el par de condiciones que evalua debeCobrarse.
   // Y el FRENO (CIERRE 4): con el cobro automatico deshabilitado el cron no
-  // cobra a nadie, asi que prometer "Se renueva el X" seria mentir aunque la
+  // cobra a este restaurante, asi que prometer "Se renueva el X" seria mentir aunque la
   // fila tenga el opt-in encendido.
-  const cobroHabilitado = cobroAutomaticoHabilitado()
+  const cobroHabilitado = cobroAutomaticoHabilitado(rest?.id)
   // CIERRE 6b: "no sé" y "falló" son estados propios (lib/renovacion). Un fallo de
   // lectura no puede decir "No se renueva", y un cobro fallido no puede seguir
   // prometiendo "Se renueva el X".
@@ -145,9 +149,12 @@ export default function SuscripcionPage() {
     cobroHabilitado,
     cobroAutomatico: Boolean(rest?.cobro_automatico),
     planExpira: rest?.plan_expira,
-    fuente: fuentePago,
-    falloLectura: !!errorFuente,
+    fuente: cobrosPeriodo === undefined ? undefined : fuentePago,
+    falloLectura: !!errorFuente || !!errorCobros,
+    cobros: cobrosPeriodo,
   })
+  const cobroPendiente =
+    renovacionEstado === 'cobrando' ? 'INICIADO' : renovacionEstado === 'revision' ? 'REVISION' : null
   // Tras un pago manual la renovación sigue viva para el periodo NUEVO, aunque el
   // cobro del vigente haya fallado: es lo que anuncia la hoja de confirmación.
   const renuevaTrasPagar =
@@ -426,12 +433,13 @@ export default function SuscripcionPage() {
       if (!res.ok || !data?.url) {
         // Un 409 es una negativa ESPERADA (no un fallo): console.error abriria
         // el overlay de errores de Next en dev.
-        if (res.status === 409) console.info('[suscripcion] checkout rechazado (409):', data?.error)
+        const esperado = res.status === 409 || res.status === 429
+        if (esperado) console.info(`[suscripcion] checkout rechazado (${res.status}):`, data?.error)
         else console.error('[suscripcion] checkout Wompi fallo:', data?.error)
         // El 409 trae un mensaje para el usuario (cobro automatico en vuelo,
         // bajada que espera al vencimiento); los demas errores son tecnicos.
         setErrorPago(
-          res.status === 409 && typeof data?.error === 'string'
+          esperado && typeof data?.error === 'string'
             ? data.error
             : 'No pudimos iniciar el pago. Intenta de nuevo.'
         )
@@ -485,8 +493,11 @@ export default function SuscripcionPage() {
   // de VENCIMIENTO y el copy honesto de F4.b-2 se mantiene tal cual.
   // Una bajada agendada gana sobre todo: ahí la fecha es de finalización (y el
   // cron nunca cobra esa fila), y el bloque de retención de arriba ya la explica.
+  // Con un cobro sin resolver no se dice ni "se renueva" ni "venció" (CIERRE 9).
   const renovacionTexto = renovacion
-    ? hayCambioProgramado
+    ? cobroPendiente && !hayCambioProgramado
+      ? 'Renovación en proceso'
+      : hayCambioProgramado
       ? `Activo hasta el ${renovacion}`
       : expiraVigente
         ? renovacionEstado === 'activa'
@@ -502,8 +513,11 @@ export default function SuscripcionPage() {
     fallida: 'El cobro automático falló: para continuar, vuelve a pagarlo.',
     activa: 'Se renueva automáticamente con tu método guardado. Puedes apagarlo abajo.',
     apagada: 'No se renueva automáticamente: para continuar, vuelve a pagarlo.',
+    cobrando: '',
+    revision: '',
   }
-  const mostrarAvisoPago = planActual !== 'gratis' && renovacion !== '' && !hayCambioProgramado
+  const mostrarAvisoPago =
+    planActual !== 'gratis' && renovacion !== '' && !hayCambioProgramado && !cobroPendiente
   const mostrarCobroFallido = mostrarAvisoPago && renovacionEstado === 'fallida' && expiraVigente !== ''
   const fechaProgramadaLarga = fechaProgramada ? fechaLargaColombia(fechaProgramada) : ''
   const nombrePlanActual = planes.find(p => p.id === planActual)?.nombre ?? planActual
@@ -663,6 +677,20 @@ export default function SuscripcionPage() {
                   {errorReactivar}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Cobro de la renovación sin resolver (CIERRE 9): el checkout respondería
+            409, así que abajo tampoco se ofrece pagar. */}
+        {cobroPendiente && (
+          <div style={{ padding: '0 20px', marginBottom: '12px' }}>
+            <div role="status" style={{
+              background: 'var(--bg-tertiary)', border: '1px solid var(--border-medium)',
+              borderRadius: 'var(--radius-md)', padding: '12px 14px',
+              fontSize: '13px', color: 'var(--text-primary)', lineHeight: 1.5,
+            }}>
+              {textoCobroSinResolver(cobroPendiente, planActual !== 'gratis')}
             </div>
           </div>
         )}
@@ -827,7 +855,7 @@ export default function SuscripcionPage() {
 
                 {/* Botón. Con una bajada ya agendada se oculta el de Gratis:
                     volvería a agendar lo mismo. Deshacer se hace arriba. */}
-                {!esActual && !(hayCambioProgramado && plan.id === 'gratis') && (
+                {!esActual && !(hayCambioProgramado && plan.id === 'gratis') && !(cobroPendiente && plan.id !== 'gratis') && (
                   <Boton variante={plan.id === 'gratis' ? 'secundario' : 'primario'}
                     onClick={() => cambiarPlan(plan.id)}
                     style={{ width: '100%', marginTop: '10px' }}
@@ -848,7 +876,7 @@ export default function SuscripcionPage() {
                     renovación y SUMA sobre plan_expira. El nuevo vencimiento se
                     calcula con la MISMA función que usa el webhook. Desde 6a
                     también pasa por la hoja de confirmación. */}
-                {esActual && plan.id !== 'gratis' && (() => {
+                {esActual && plan.id !== 'gratis' && !cobroPendiente && (() => {
                   const nuevoVencimiento = fechaLargaColombia(
                     calcularVencimientoCompra(estadoActual, objetivoCard).planExpira
                   )
@@ -891,6 +919,7 @@ export default function SuscripcionPage() {
             cancelacionPendiente={hayCambioProgramado}
             cobroHabilitado={cobroHabilitado}
             cobroFallido={renovacionEstado === 'fallida'}
+            cobroPendiente={cobroPendiente !== null}
             onCambioCobro={mutateRestaurante}
           />
         )}
@@ -946,14 +975,14 @@ export default function SuscripcionPage() {
             // la suscripción" las dos palabras dirían cosas opuestas.
             textoCancelar="Volver"
             textoPeligro={puedeProgramar
-              ? 'Al llegar esa fecha perderás las funciones de tu plan.'
+              ? 'Después de esa fecha perderás las funciones de tu plan.'
               : 'Perderás las funciones de tu plan de inmediato.'}
             onConfirm={bajarAGratis}
             onClose={() => setConfirmarCancelar(false)}
           >
             <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '10px', lineHeight: 1.5 }}>
               {puedeProgramar
-                ? `Tu plan ${nombrePlanActual} sigue activo hasta el ${fechaLargaColombia(expiraVigente)}. Ese día pasarás a Gratis.`
+                ? `Tu plan ${nombrePlanActual} sigue activo hasta el ${fechaLargaColombia(expiraVigente)}. Al día siguiente pasarás a Gratis.`
                 : 'No te queda tiempo pagado por delante, así que el cambio se aplica de inmediato.'}
             </div>
             {/* Apagar el cobro automático es una CONSECUENCIA DECLARADA de
@@ -1016,7 +1045,7 @@ export default function SuscripcionPage() {
         )}
 
         {/* CIERRE 6a: hoja INFORMATIVA de una bajada con tiempo pagado. NO
-            promete un cambio agendado (eso es 6b): solo dice hasta cuando sigue
+            promete un cambio agendado (no existe): solo dice hasta cuando sigue
             el plan y que el otro se elige al vencer. */}
         {hojaPlan?.tipo === 'espera' && hoja && (
           <Modal isOpen onClose={cerrarHoja} title={hoja.titulo} maxWidth={460}>

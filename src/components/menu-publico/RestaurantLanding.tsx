@@ -13,6 +13,7 @@ import { textoTipoNegocio } from '@/lib/tiposNegocio'
 export default function RestaurantLanding({
   restaurante,
   horariosRest,
+  fallaHorarios = false,
   esBasicoPublico,
   color,
   estado,
@@ -21,6 +22,7 @@ export default function RestaurantLanding({
 }: {
   restaurante: any
   horariosRest: any[]
+  fallaHorarios?: boolean
   esBasicoPublico: boolean
   color: string
   estado: ReturnType<typeof estadoHorario>
@@ -137,7 +139,12 @@ export default function RestaurantLanding({
           {restaurante?.descripcion || ''}
         </div>
 
-        {/* Horario */}
+        {/* Horario. No poder leerlo no es "no tiene horario" (CIERRE 9). */}
+        {fallaHorarios && (
+          <div style={{ fontSize: '13px', color: 'var(--theme-text-muted)', marginBottom: '20px' }}>
+            No pudimos cargar el horario. Revisa tu conexión.
+          </div>
+        )}
         {horariosRest.length > 0 && (
           <div style={{ marginBottom: '20px' }}>
             <div style={{

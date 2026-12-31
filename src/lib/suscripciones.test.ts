@@ -43,8 +43,10 @@ describe('cambioProgramadoVencido (barrido A: aplicar cambios agendados)', () =>
   it('fecha ANTERIOR a hoy: se aplica (corrida perdida se recupera sola)', () => {
     expect(cambioProgramadoVencido('2026-07-20', HOY)).toBe(true)
   })
-  it('fecha IGUAL a hoy: se aplica (<=, no <)', () => {
-    expect(cambioProgramadoVencido(HOY, HOY)).toBe(true)
+  // CIERRE 9: antes se aplicaba ESE dia y el dueno perdia el ultimo dia pagado.
+  it('fecha IGUAL a hoy: todavía no; el día E es del usuario', () => {
+    expect(cambioProgramadoVencido(HOY, HOY)).toBe(false)
+    expect(cambioProgramadoVencido('2026-07-26', HOY)).toBe(true)
   })
   it('fecha FUTURA: todavía no', () => {
     expect(cambioProgramadoVencido('2026-07-28', HOY)).toBe(false)

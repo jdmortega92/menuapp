@@ -107,7 +107,7 @@ export default function DashboardPage() {
   const [filtroTiempo, setFiltroTiempo] = useState<'hoy' | 'semana' | 'mes'>('semana')
 
   // Datos reales de Supabase
-  const { usuario, restaurante: rest, cargando, errorRestaurante, mutateRestaurante } = useAuth()
+  const { usuario, restaurante: rest, cargando, errorRestaurante, sinRestaurante, mutateRestaurante } = useAuth()
   const plan = (rest?.plan || 'gratis') as 'gratis' | 'basico' | 'pro'
   const restaurante = {
     nombre: rest?.nombre || 'Mi restaurante',
@@ -1270,6 +1270,12 @@ export default function DashboardPage() {
     }
   }, [cargando, usuario, router])
 
+  // Cuenta sin restaurante (un registro que no terminó): a completarlo (CIERRE 9).
+  // Ni una lectura fallida ni una en curso cuentan (lib/estadoRestaurante).
+  useEffect(() => {
+    if (sinRestaurante) router.replace('/completa-perfil')
+  }, [sinRestaurante, router])
+
   // Sin la fila, el panel mostraría "Mi restaurante", plan Gratis y ceros.
   if (usuario && errorRestaurante) {
     return (
@@ -1284,7 +1290,7 @@ export default function DashboardPage() {
   // Splash hasta que resuelvan auth + las 3 lecturas SWR (evita el parpadeo a cero
   // inicial). En el toggle de periodo, keepPreviousData mantiene statsCargando=false,
   // así que NO reaparece el splash al cambiar de periodo.
-  if (cargando || statsCargando || lifetimeCargando || alertasCargando) {
+  if (cargando || !rest || statsCargando || lifetimeCargando || alertasCargando) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-primary)' }}>
         <div style={{ textAlign: 'center' }}>

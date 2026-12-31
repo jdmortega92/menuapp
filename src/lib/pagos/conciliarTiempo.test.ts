@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 vi.mock('@/lib/email/notificaciones', () => ({ notificarCobroFallido: vi.fn(async () => ({})) }))
 
 import { conciliarCobros } from './conciliarCobros'
-import { alcanzaParaCobrar, DURACION_CRON_MS, LIMITE_CONCILIACION_MS, MARGEN_CIERRE_MS } from './presupuestoCron'
+import { alcanzaParaCobrar, DURACION_CRON_MS, LIMITE_CONCILIACION_MS, LIMITE_INTENTOS_MS, LIMITE_NEQUI_MS, MARGEN_CIERRE_MS } from './presupuestoCron'
 import { LIMITE_COBRO_MS } from '@/lib/wompiApi'
 import type { FilaRevision } from './conciliacion'
 import { fakeSupabase } from '@/test/fakeSupabase'
@@ -18,7 +18,10 @@ const fila = {
 const montar = (filas: unknown[]) =>
   fakeSupabase((op) => {
     if (op.tipo === 'update') return { data: [{ id: 'f' }], error: null }
-    if (op.tabla === 'fuentes_pago') return { data: filas, error: null }
+    // CIERRE 9: la segunda lectura es la de las filas en REVISION (aqui, ninguna).
+    if (op.tabla === 'fuentes_pago') {
+      return { data: op.filtros.includes('eq:ultimo_cobro_estado|REVISION') ? [] : filas, error: null }
+    }
     if (op.tabla === 'restaurantes') {
       return { data: { plan: 'basico', periodo_plan: 'mensual', plan_expira: '2026-12-31' }, error: null }
     }
@@ -57,7 +60,7 @@ describe('tiempo de la conciliacion', () => {
       aplicar: async () => ({ tipo: 'monto_invalido' }),
     })
     expect(alertas).toEqual([
-      { restauranteId: REST, motivo: 'aprobado con monto invalido', referencia: REF, txId: '1-1-1', monto: '$10.000 COP' },
+      { restauranteId: REST, fuenteId: 'f', motivo: 'aprobado con monto invalido', referencia: REF, txId: '1-1-1', monto: '$10.000 COP' },
     ])
   })
 })
@@ -71,5 +74,8 @@ describe('reparto de la corrida', () => {
   })
   it('una conciliacion al limite deja lugar a vencimientos y cobros', () => {
     expect(alcanzaParaCobrar(LIMITE_CONCILIACION_MS + 60_000)).toBe(true)
+  })
+  it('CIERRE 9: tambien con los pagos manuales y los Nequi al limite', () => {
+    expect(alcanzaParaCobrar(LIMITE_CONCILIACION_MS + LIMITE_INTENTOS_MS + LIMITE_NEQUI_MS + 60_000)).toBe(true)
   })
 })

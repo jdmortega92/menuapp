@@ -2,7 +2,7 @@
 // Las llaves de prueba son strings inventados con el prefijo correcto.
 import { describe, it, expect } from 'vitest'
 import { resolverEntornoWompi, API_WOMPI } from './wompiEntorno'
-import { cobroAutomaticoHabilitado } from './frenoCobro'
+import { cobroAutomaticoHabilitado, cobroHabilitadoParaAlguien } from './frenoCobro'
 
 const PRV_TEST = 'prv_test_abc'
 const PRV_PROD = 'prv_prod_abc'
@@ -66,13 +66,25 @@ describe('resolverEntornoWompi', () => {
 })
 
 describe('cobroAutomaticoHabilitado', () => {
-  it("solo 'true' exacto lo enciende", () => {
-    expect(cobroAutomaticoHabilitado('true')).toBe(true)
+  const A = 'c8a8c0d2-5887-4dd2-a37a-266fe4b856bf'
+  const B = '11111111-1111-4111-8111-111111111111'
+  it("'true' exacto lo enciende para todos, pero nunca sin restaurante", () => {
+    expect(cobroAutomaticoHabilitado(A, 'true')).toBe(true)
+    expect(cobroAutomaticoHabilitado(B, 'true')).toBe(true)
+    for (const id of [undefined, null, '']) expect(cobroAutomaticoHabilitado(id, 'true')).toBe(false)
+    expect(cobroHabilitadoParaAlguien('true')).toBe(true)
+  })
+  it('un UUID lo enciende solo para ese restaurante', () => {
+    expect(cobroAutomaticoHabilitado(A, A)).toBe(true)
+    expect(cobroAutomaticoHabilitado(B, A)).toBe(false)
+    expect(cobroHabilitadoParaAlguien(A)).toBe(true)
   })
   // (undefined no se prueba aqui: dispara el default, que lee process.env.)
   it('vacio o cualquier otro valor: apagado', () => {
-    for (const v of ['', 'false', 'TRUE', 'True', '1', 'yes', ' true', 'true ']) {
-      expect(cobroAutomaticoHabilitado(v)).toBe(false)
+    for (const v of ['', 'false', 'TRUE', 'True', '1', 'yes', ' true', 'true ', ` ${A}`, `${A}\n`, `${A},${B}`, A.toUpperCase(), A.slice(0, -1), 'a']) {
+      expect(cobroAutomaticoHabilitado(A, v)).toBe(false)
+      expect(cobroAutomaticoHabilitado(v, v)).toBe(false)
+      expect(cobroHabilitadoParaAlguien(v)).toBe(false)
     }
   })
 })

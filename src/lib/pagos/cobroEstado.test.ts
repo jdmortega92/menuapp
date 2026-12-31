@@ -72,7 +72,11 @@ describe('clasificarPost', () => {
     expect(clasificarPost({ excepcion: true }).tipo).toBe('desconocido')
   })
 
-  it('4xx -> rechazado con codigo corto, incluido el 422 por referencia repetida', () => {
+  it('CIERRE 9: el 422 por referencia repetida NO es un rechazo', () => {
+    expect(clasificarPost({ ok: false, status: 422, mensaje: 'x', referenciaRepetida: true })).toEqual({ tipo: 'referencia_repetida' })
+  })
+
+  it('4xx -> rechazado con codigo corto', () => {
     expect(clasificarPost({ ok: false, status: 422, mensaje: 'INPUT_VALIDATION_ERROR' })).toEqual({
       tipo: 'rechazado',
       motivo: 'transactions 422 INPUT_VALIDATION_ERROR',

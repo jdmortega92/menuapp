@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { estadoRenovacion } from './renovacion'
+import { estadoRenovacion, textoCobroSinResolver } from './renovacion'
 import { cobroIntentadoParaPeriodo, debeCobrarse } from './suscripciones'
 
 const BASE = {
@@ -38,6 +38,27 @@ describe('estadoRenovacion', () => {
   })
   it('FALLIDO de un periodo anterior (ya pago a mano): activa', () => {
     expect(estadoRenovacion({ ...BASE, planExpira: '2027-01-31', fuente: FALLIDA })).toBe('activa')
+  })
+})
+
+describe('CIERRE 9: cobro sin resolver', () => {
+  const E = '2026-12-31'
+  const cobro = (estado: string) => [{ ultimo_cobro_estado: estado, ultimo_cobro_periodo: E }]
+  const con = (estado: string, hoy: string, extra = {}) =>
+    estadoRenovacion({ ...BASE, fuente: null, cobros: cobro(estado), hoy, ...extra })
+  it('manda sobre todo lo demas, hasta E+7', () => {
+    expect(con('INICIADO', '2026-12-29')).toBe('cobrando')
+    expect(con('REVISION', '2027-01-07', { cobroAutomatico: false })).toBe('revision')
+    expect(con('REVISION', '2027-01-08')).toBe('apagada')
+  })
+  it('un periodo ya reclamado no promete renovacion, aunque haya un Nequi nuevo', () => {
+    expect(con('APROBADO', '2026-12-29', { fuente: FUENTE })).toBe('apagada')
+    expect(con('FALLIDO', '2026-12-29', { fuente: FUENTE })).toBe('fallida')
+  })
+  it('textos: exactos, y sin "sigue activo" si el plan ya bajo', () => {
+    expect(textoCobroSinResolver('INICIADO', true)).toBe('Estamos cobrando la renovación de tu plan. Puede tardar unas horas. Tu plan sigue activo: no pagues de nuevo.')
+    expect(textoCobroSinResolver('REVISION', true)).toBe('Estamos verificando el cobro de tu renovación. Tu plan sigue activo mientras lo revisamos: no pagues de nuevo. Si en 2 días no ves el resultado, escríbenos a contacto@menuapp.com.co.')
+    for (const e of ['INICIADO', 'REVISION'] as const) expect(textoCobroSinResolver(e, false)).not.toContain('sigue activo')
   })
 })
 

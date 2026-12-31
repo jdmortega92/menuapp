@@ -1,4 +1,5 @@
-import { enviarEmail } from './sender'
+import { enviarEmail as enviarConResend } from './sender'
+import { avisoVence, avisoRenueva } from './templates/avisoPlan'
 import { cambioPlan } from './templates/cambioPlan'
 import { planVencido } from './templates/planVencido'
 import { cambioAplicado } from './templates/cambioAplicado'
@@ -6,6 +7,17 @@ import { cobroFallido } from './templates/cobroFallido'
 import { renovacionCobrada } from './templates/renovacionCobrada'
 import type { Plan } from '@/types'
 import type { Periodo } from '@/lib/planes'
+
+// RESEND DEVUELVE EL ERROR, NO LO LANZA (CIERRE 9). Sin esto un correo rechazado
+// contaba como enviado. Todo lo de este archivo sale por aqui y LANZA si no se
+// envio: quien llama ya lo tiene en un try/catch. El mensaje de Resend puede
+// traer la direccion, por eso solo va el nombre del error.
+async function enviarEmail(p: Parameters<typeof enviarConResend>[0]) {
+  const r = await enviarConResend(p)
+  const error = (r as { error?: { name?: string } | null } | undefined)?.error
+  if (error) throw new Error(`Resend rechazo el correo (${error.name ?? 'sin tipo'})`)
+  return r
+}
 
 // Envio de correos SIN dependencia de cookies/sesion: enviarEmail solo necesita
 // RESEND_API_KEY. Lo usa el webhook de Wompi (F4.a-2), que no tiene sesion y por
@@ -67,6 +79,15 @@ export async function notificarCobroFallido(p: {
     to: p.to,
     ...cobroFallido({ plan: p.plan, monto: p.monto, planExpira: p.planExpira }),
   })
+}
+
+// CIERRE 9: los dos avisos de los dias antes de vencer. Los manda el cron.
+export async function notificarPlanPorVencer(p: { to: string; plan: string; planExpira: string; conGracia: boolean }) {
+  return enviarEmail({ to: p.to, ...avisoVence(p) })
+}
+
+export async function notificarPlanPorRenovar(p: { to: string; plan: string; fechaCobro: string; monto: number }) {
+  return enviarEmail({ to: p.to, ...avisoRenueva(p) })
 }
 
 export async function notificarRenovacionCobrada(p: {

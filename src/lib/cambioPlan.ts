@@ -13,7 +13,7 @@ import type { Plan } from '@/types'
 //     son DIAS, no plata, asi que la factura sigue siendo el precio de lista.
 //   - BAJADA (plan menor, o mismo plan anual -> mensual): no se cobra mientras
 //     quede tiempo pagado; el checkout la rechaza y la UI explica que se elige
-//     al vencer. Agendarla de verdad es el cierre 6b.
+//     al vencer. No se agenda sola (solo la cancelacion a Gratis se agenda).
 //   - RENOVACION (mismo plan y periodo): sin cambios, suma sobre plan_expira.
 //   - Desde gratis o con el plan vencido: sin credito, ciclo nuevo desde hoy.
 
@@ -150,7 +150,7 @@ export function etiquetaPlan(clase: ClaseCambio, objetivo: Objetivo, actual: Est
 }
 
 /** Lo que dice la hoja (y el 409 del checkout) cuando el cambio espera al
- *  vencimiento. NO promete un cambio agendado: eso no existe hasta 6b. */
+ *  vencimiento. NO promete un cambio agendado: entre planes pagos no existe. */
 export function textoEsperaVencimiento(actual: string, fechaLarga: string, objetivo: string): string {
   return `Tu plan ${actual} sigue activo hasta el ${fechaLarga}. Cuando venza podrás elegir ${objetivo}.`
 }

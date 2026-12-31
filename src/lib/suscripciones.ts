@@ -23,16 +23,18 @@ export function fechaCalendario(valor: string | null | undefined): string {
   return ymd
 }
 
-// Un cambio agendado se aplica cuando SU fecha ya llego: <=, no ==. El cron es
+// Un cambio agendado se aplica cuando SU fecha ya PASO: < estricto, igual que
+// debeExpirar (CIERRE 9). Quien cancela conserva el plan TODO el dia E y cambia
+// en E+1, como promete /legal 7. Y es "ya paso", no "fue ayer": el cron es
 // best-effort (Vercel no reintenta y puede saltarse una corrida), asi que cada
-// pasada tiene que barrer TODO lo vencido, no solo lo de hoy.
+// pasada tiene que barrer TODO lo vencido.
 export function cambioProgramadoVencido(
   fechaCambio: string | null | undefined,
   hoy: string
 ): boolean {
   const fecha = fechaCalendario(fechaCambio)
   if (!fecha) return false
-  return fecha <= hoy
+  return fecha < hoy
 }
 
 // ── Cancelacion y cambios agendados (CIERRE 1) ───────────────────────────
@@ -155,6 +157,44 @@ export function cobroIntentadoParaPeriodo(
 ): boolean {
   const vigente = fechaCalendario(planExpira)
   return vigente !== '' && fechaCalendario(ultimoCobroPeriodo) === vigente
+}
+
+// ── Espera de un cobro sin resolver (CIERRE 9) ───────────────────────────
+
+/** Cuantos dias despues de plan_expira se espera el desenlace de un cobro que
+ *  salio y no se sabe como termino. En esos dias el plan sigue activo y no se
+ *  ofrece pagar a mano: quitar el plan castigaria a quien quiza ya pago, y
+ *  dejarlo pagar otra vez podria cobrarle dos veces. */
+export const DIAS_ESPERA_COBRO = 7
+
+/** Lo que la espera necesita de cada fila de fuentes_pago. */
+export interface CobroDePeriodo {
+  ultimo_cobro_estado?: string | null
+  ultimo_cobro_periodo?: string | null
+}
+
+/** UNICA regla de la espera: 'INICIADO' o 'REVISION' si el cobro del periodo que
+ *  termina en planExpira sigue sin resolver y hoy no pasa de E+7; null si no hay
+ *  nada que esperar. La usan el barrido de vencidos, el checkout (cobroEnVuelo)
+ *  y /suscripcion: si divergieran, uno diria "no pagues" y otro bajaria el plan.
+ *
+ *  Se le pasan TODAS las filas del restaurante, tambien las VOIDED: quitar el
+ *  Nequi no deshace un cobro que ya salio. REVISION gana sobre INICIADO si
+ *  hubiera dos filas (la duda pesa mas). */
+export function cobroSinResolver(
+  cobros: readonly CobroDePeriodo[],
+  planExpira: string | null | undefined,
+  hoy: string
+): 'INICIADO' | 'REVISION' | null {
+  const limite = restarDias(planExpira, -DIAS_ESPERA_COBRO)
+  if (!limite || hoy > limite) return null
+  let hallado: 'INICIADO' | null = null
+  for (const c of cobros) {
+    if (!cobroIntentadoParaPeriodo(c.ultimo_cobro_periodo, planExpira)) continue
+    if (c.ultimo_cobro_estado === 'REVISION') return 'REVISION'
+    if (c.ultimo_cobro_estado === 'INICIADO') hallado = 'INICIADO'
+  }
+  return hallado
 }
 
 const PLANES_COBRABLES = new Set(['basico', 'pro'])

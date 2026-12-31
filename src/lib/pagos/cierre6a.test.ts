@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { cobroEnVuelo, MENSAJE_COBRO_EN_VUELO } from './cobroEstado'
+import { cobroEnVuelo as cobroEnVueloEn, MENSAJE_COBRO_EN_VUELO } from './cobroEstado'
 import { decidirCobroAutomatico, decidirTrasAplicar, MOTIVO_CAMBIO_AGENDADO, MOTIVO_ESTADO_CAMBIO } from './conciliacion'
 import { estadoRetornoDeResultado, respuestaWebhook } from './transaccion'
 import { alertaRevision } from '@/lib/email/templates/alertaRevision'
@@ -13,6 +13,9 @@ const REF = `sub_${REST}_basico_mensual_auto2026-11-30`
 
 describe('cobroEnVuelo (D-HIGH-3)', () => {
   const EXPIRA = '2026-11-30T00:00:00+00:00'
+  // CIERRE 9: la regla ahora depende de hoy (deja de bloquear pasado E+7).
+  const cobroEnVuelo = (f: Parameters<typeof cobroEnVueloEn>[0], expira: string | null) =>
+    cobroEnVueloEn(f, expira, '2026-11-28')
   it('INICIADO del periodo vigente bloquea', () => {
     expect(cobroEnVuelo([{ ultimo_cobro_estado: 'INICIADO', ultimo_cobro_periodo: '2026-11-30' }], EXPIRA)).toBe('INICIADO')
   })

@@ -3,10 +3,13 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase-browser'
-import { generarSlug } from '@/lib/slug'
+import { crearRestaurante } from '@/lib/crearRestaurante'
+import { useAuth } from '@/hooks'
 import AceptacionLegal from '@/components/AceptacionLegal'
+import ErrorCarga from '@/components/ui/ErrorCarga'
+import PhoneInput from '@/components/ui/PhoneInput'
 import Select from '@/components/ui/Select'
-import { TIPOS_NEGOCIO, MAX_TIPO_DETALLE, tipoDetalleParaGuardar } from '@/lib/tiposNegocio'
+import { TIPOS_NEGOCIO, MAX_TIPO_DETALLE } from '@/lib/tiposNegocio'
 
 export default function CompletaPerfilPage() {
   const router = useRouter()
@@ -38,9 +41,26 @@ export default function CompletaPerfilPage() {
     getUser()
   }, [router])
 
+  // Quien ya tiene restaurante no tiene nada que completar (CIERRE 9).
+  const { restaurante: rest, errorRestaurante, sinRestaurante, mutateRestaurante } = useAuth()
+  useEffect(() => {
+    if (rest) router.replace('/dashboard')
+  }, [rest, router])
+  // Una vez abierto se queda: releer al volver a la pestaña no puede quitarle el
+  // formulario a quien está escribiendo.
+  const [mostrarForm, setMostrarForm] = useState(false)
+  useEffect(() => {
+    if (sinRestaurante) setMostrarForm(true)
+  }, [sinRestaurante])
+
   async function handleCompletar(e: React.FormEvent) {
     e.preventDefault()
     setError('')
+    // Misma regla que /registro.
+    if (whatsapp.length !== 10 || !whatsapp.startsWith('3')) {
+      setError('El número de WhatsApp debe tener 10 dígitos y empezar con 3')
+      return
+    }
     setCargando(true)
 
     const supabase = createClient()
@@ -52,41 +72,40 @@ export default function CompletaPerfilPage() {
       return
     }
 
-    const slug = generarSlug(nombre, ciudad)
-
-    const { error: insertError } = await supabase
-      .from('restaurantes')
-      .insert({
-        usuario_id: user.id,
-        nombre,
-        tipo,
-        tipo_detalle: tipoDetalleParaGuardar(tipo, tipoDetalle),
-        ciudad,
-        whatsapp,
-        slug,
-        // plan NO se manda (CIERRE 1): las columnas de facturacion no las
-        // escribe el navegador. La DB pone 'gratis' por default.
-        idioma: 'es',
-      })
-
-    if (insertError) {
-      if (insertError.message.includes('slug')) {
-        setError('Ese nombre ya está en uso. Intenta con otro.')
-      } else {
-        setError('Error al crear el restaurante. Intenta de nuevo.')
-      }
+    const resultado = await crearRestaurante(supabase, user.id, { nombre, tipo, tipoDetalle, ciudad, whatsapp })
+    if (resultado === 'error') {
+      setError('No pudimos guardar tu negocio. Revisa tu conexión e intenta de nuevo.')
       setCargando(false)
       return
     }
 
-    // Correo de bienvenida (F3): fire-and-forget, nunca bloquea el flujo.
-    fetch('/api/emails', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'bienvenida' }),
-    }).catch(console.error)
+    if (resultado === 'creado') {
+      // Correo de bienvenida (F3): fire-and-forget, nunca bloquea el flujo.
+      fetch('/api/emails', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tipo: 'bienvenida' }),
+      }).catch(console.error)
+    }
 
     router.push('/dashboard')
+  }
+
+  if (!mostrarForm && errorRestaurante) {
+    return (
+      <ErrorCarga
+        titulo="No pudimos cargar tu cuenta"
+        detalle="Revisa tu conexión e intenta de nuevo."
+        onReintentar={() => mutateRestaurante()}
+      />
+    )
+  }
+  if (!mostrarForm || rest) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-primary)', fontSize: '13px', color: 'var(--text-secondary)' }}>
+        Cargando...
+      </div>
+    )
   }
 
   return (
@@ -262,14 +281,7 @@ export default function CompletaPerfilPage() {
           {/* WhatsApp */}
           <div style={{ marginBottom: '28px' }}>
             <label className="label">WhatsApp del negocio *</label>
-            <input
-              className="input"
-              type="tel"
-              placeholder="Ej: 300 123 4567"
-              value={whatsapp}
-              onChange={(e) => setWhatsapp(e.target.value)}
-              required
-            />
+            <PhoneInput value={whatsapp} onChange={setWhatsapp} required />
           </div>
 
           {/* Error */}

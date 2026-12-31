@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase-server'
+import { createAdminClient } from '@/lib/supabase-admin'
+import { esReferenciaAutomatica } from '@/lib/wompi'
 import { obtenerTransaccion } from '@/lib/wompiApi'
+import { anotarTransaccion } from '@/lib/pagos/intentos'
 import { aplicarTransaccionAprobada } from '@/lib/pagos/aplicarTransaccion'
 import {
   esIdTransaccionValido,
@@ -72,7 +75,16 @@ export async function POST(request: Request) {
   }
 
   if (transaccion.status !== 'APPROVED') {
-    return NextResponse.json({ estado: estadoRetornoDeStatus(transaccion.status) })
+    const estadoRetorno = estadoRetornoDeStatus(transaccion.status)
+    // Intento manual (CIERRE 9): se guarda el id para que el cron pueda preguntar
+    // por el aunque el webhook se pierda. No cambia lo que ve el dueno.
+    const referencia = transaccion.reference
+    if (typeof referencia === 'string' && !esReferenciaAutomatica(referencia)) {
+      await anotarTransaccion(createAdminClient(), {
+        referencia, txId: transaccion.id, rechazada: estadoRetorno === 'rechazado', etiqueta: ETQ,
+      })
+    }
+    return NextResponse.json({ estado: estadoRetorno })
   }
 
   const resultado = await aplicarTransaccionAprobada(transaccion, 'retorno')

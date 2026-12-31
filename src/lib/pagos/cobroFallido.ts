@@ -37,6 +37,10 @@ export interface FalloCobro {
   /** Codigo corto de NUESTRO vocabulario. Nunca el cuerpo de Wompi. */
   motivo: string
   etiqueta: string
+  /** Solo con destino REVISION: Wompi APROBO el pago y no se pudo aplicar
+   *  (CIERRE 9). Es plata cobrada sin plan, asi que se marca y se alerta aunque
+   *  la fila ya estuviera en FALLIDO o en REVISION por otro motivo. */
+  pagoAprobado?: true
   /** Solo para FALLIDO. REVISION no le escribe al dueno: no sabemos si se le
    *  cobro, y "no se te cobro nada" podria ser falso. */
   aviso?: {
@@ -70,10 +74,48 @@ export async function registrarFalloCobro(admin: Admin, p: FalloCobro): Promise<
     return 'error'
   }
   if (!marcada || marcada.length === 0) {
+    if (p.pagoAprobado && p.destino === 'REVISION') return remarcarAprobado(admin, p)
     console.info(`[${p.etiqueta}] ${p.destino} no aplica (ya registrado o la fila cambio) restaurante=${p.restauranteId}`)
     return 'ya_registrado'
   }
   return 'marcado'
+}
+
+/** Lo que escribe resolver_cobro_revision('...', 'REEMBOLSADO') en
+ *  ultimo_cobro_error. Quien vea esta marca no vuelve a aplicar ese pago. */
+export const MARCA_REEMBOLSADO = 'resuelto: REEMBOLSADO'
+
+/** FALLIDO o REVISION -> REVISION con el motivo nuevo. El mismo motivo no se
+ *  vuelve a escribir (ni a alertar): Wompi reentrega y la conciliacion mira la
+ *  fila todos los dias. Un reembolso ya resuelto a mano no se reabre. */
+async function remarcarAprobado(admin: Admin, p: FalloCobro): Promise<MarcaFallo> {
+  const motivo = motivoCorto(p.motivo)
+  const { data: fila, error: errLeer } = await admin
+    .from('fuentes_pago')
+    .select('ultimo_cobro_estado, ultimo_cobro_error')
+    .eq('id', p.fuenteId)
+    .eq('ultimo_cobro_periodo', p.periodoFacturado)
+    .maybeSingle()
+  if (errLeer) {
+    console.error(`[${p.etiqueta}] lectura de la fila para REVISION fallo restaurante=${p.restauranteId}:`, errLeer.message)
+    return 'error'
+  }
+  const estado = fila?.ultimo_cobro_estado as string | null | undefined
+  if (estado !== 'FALLIDO' && estado !== 'REVISION') return 'ya_registrado'
+  if (fila?.ultimo_cobro_error === motivo || fila?.ultimo_cobro_error === MARCA_REEMBOLSADO) return 'ya_registrado'
+
+  const { data: marcada, error } = await admin
+    .from('fuentes_pago')
+    .update({ ultimo_cobro_estado: 'REVISION', ultimo_cobro_error: motivo, updated_at: new Date().toISOString() })
+    .eq('id', p.fuenteId)
+    .eq('ultimo_cobro_periodo', p.periodoFacturado)
+    .eq('ultimo_cobro_estado', estado)
+    .select('id')
+  if (error) {
+    console.error(`[${p.etiqueta}] marca REVISION no se pudo escribir restaurante=${p.restauranteId}:`, error.message)
+    return 'error'
+  }
+  return marcada && marcada.length > 0 ? 'marcado' : 'ya_registrado'
 }
 
 /** Marca el fallo y, SOLO si este llamador gano el compare-and-swap de un

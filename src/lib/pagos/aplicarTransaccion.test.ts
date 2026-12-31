@@ -13,6 +13,7 @@ vi.mock('@/lib/email/notificaciones', () => ({
 vi.mock('@/lib/email/alertaAdmin', () => ({ enviarAlertaRevision: vi.fn(async () => 'enviada') }))
 vi.mock('@/lib/pagos/cobroFallido', () => ({
   fallarCobroAutomatico: vi.fn(async () => ({ marca: 'marcado', correo: 'no_aplica' })),
+  MARCA_REEMBOLSADO: 'resuelto: REEMBOLSADO',
 }))
 
 import { aplicarTransaccionAprobada } from './aplicarTransaccion'
@@ -39,7 +40,7 @@ function tx(plan: Plan, periodo: Periodo, sufijo = '1792500527319') {
 }
 
 /** Doble minimo: encadenable y "await-able". Registra cada update. */
-function fakeAdmin(rest: Record<string, unknown> | null, fuentes: { id: string }[] = [{ id: 'f1' }]) {
+function fakeAdmin(rest: Record<string, unknown> | null, fuentes: { id: string; ultimo_cobro_error?: string }[] = [{ id: 'f1' }]) {
   const updates: { tabla: string; valores: unknown }[] = []
   const rpc = vi.fn(async () => ({ data: 'aplicado', error: null }))
   const from = vi.fn((tabla: string) => {
@@ -49,6 +50,7 @@ function fakeAdmin(rest: Record<string, unknown> | null, fuentes: { id: string }
     q.eq = chain
     q.or = chain
     q.in = chain
+    q.is = chain
     q.update = (valores: unknown) => {
       updates.push({ tabla, valores })
       return q
@@ -131,6 +133,10 @@ describe('guarda del cobro automatico (C-15 / C-5)', () => {
     expect(r).toEqual({ tipo: 'estado_cambio', motivo: 'estado cambio' })
     expect(rpc).not.toHaveBeenCalled()
     expect(updates.filter((u) => u.tabla === 'restaurantes' || u.tabla === 'facturas')).toEqual([])
+    // CIERRE 9: guarda el id del pago para que la conciliacion pueda seguirlo.
+    expect(updates).toContainEqual({
+      tabla: 'fuentes_pago', valores: expect.objectContaining({ ultimo_cobro_tx_id: '12147249-1792514092-65778' }),
+    })
     expect(fallarCobroAutomatico).toHaveBeenCalledTimes(1)
     expect(vi.mocked(fallarCobroAutomatico).mock.calls[0][1]).toMatchObject({
       fuenteId: 'f1', destino: 'REVISION', periodoFacturado: '2026-11-30', motivo: 'estado cambio',
@@ -179,6 +185,33 @@ describe('guarda del cobro automatico (C-15 / C-5)', () => {
     expect(rpc).not.toHaveBeenCalled()
     expect(fallarCobroAutomatico).not.toHaveBeenCalled()
     expect(enviarAlertaRevision).not.toHaveBeenCalled()
+  })
+
+  it('CIERRE 9: aprobado durante la espera, el periodo nuevo corre desde E y no desde hoy', async () => {
+    vi.setSystemTime(new Date('2026-12-05T15:00:00.000Z'))
+    fakeAdmin(BASICO_20)
+    const r = await aplicarTransaccionAprobada(AUTO(), 'webhook')
+    expect(r).toMatchObject({ tipo: 'aplicado', planExpira: '2026-12-30' })
+  })
+
+  it('CIERRE 9: un cobro ya reembolsado a mano no se aplica ni se reabre', async () => {
+    const { rpc } = fakeAdmin(BASICO_20, [{ id: 'f1', ultimo_cobro_error: 'resuelto: REEMBOLSADO' }])
+    const r = await aplicarTransaccionAprobada(AUTO(), 'retorno')
+    expect(r).toEqual({ tipo: 'estado_cambio', motivo: 'reembolsado' })
+    expect(rpc).not.toHaveBeenCalled()
+    expect(fallarCobroAutomatico).not.toHaveBeenCalled()
+    expect(enviarAlertaRevision).not.toHaveBeenCalled()
+  })
+
+  it('CIERRE 9: un pago manual aplicado cierra su intento; uno automatico no toca la tabla', async () => {
+    const manual = fakeAdmin(BASICO_20)
+    await aplicarTransaccionAprobada(tx('pro', 'mensual'), 'webhook')
+    expect(manual.updates.filter((u) => u.tabla === 'intentos_pago')).toEqual([
+      { tabla: 'intentos_pago', valores: expect.objectContaining({ estado: 'APROBADO', tx_id: '12147249-1792514092-65778' }) },
+    ])
+    const auto = fakeAdmin(BASICO_20)
+    await aplicarTransaccionAprobada(AUTO(), 'webhook')
+    expect(auto.updates.some((u) => u.tabla === 'intentos_pago')).toBe(false)
   })
 
   it('un pago MANUAL no pasa por la guarda', async () => {

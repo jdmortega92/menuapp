@@ -11,11 +11,14 @@ import { completarBorrado } from '@/lib/cuenta/completarBorrado'
 import { CONTACTO_EMAIL } from '@/lib/contacto'
 import { fakeSupabase, ERROR_DB, type Respuesta } from '@/test/fakeSupabase'
 
-function montar(p: { rest?: Respuesta; rpc?: Respuesta; usuario?: unknown } = {}) {
+function montar(p: { rest?: Respuesta; rpc?: Respuesta; usuario?: unknown; intentos?: Respuesta } = {}) {
   const sesion = { auth: { getUser: async () => ({ data: { user: 'usuario' in p ? p.usuario : { id: 'u1', email: 'dueno@example.com' } } }) } }
   vi.mocked(createClient).mockResolvedValue(sesion as never)
   const rpc = vi.fn(async () => p.rpc ?? { data: 'eliminado', error: null })
-  const { cliente } = fakeSupabase(() => p.rest ?? { data: { id: 'r1' }, error: null }, undefined, { rpc })
+  const { cliente } = fakeSupabase(
+    (op) => op.tabla === 'intentos_pago' ? (p.intentos ?? { data: [], error: null }) : (p.rest ?? { data: { id: 'r1' }, error: null }),
+    undefined, { rpc }
+  )
   vi.mocked(createAdminClient).mockReturnValue(cliente)
   return rpc
 }
@@ -70,6 +73,16 @@ describe('eliminar cuenta', () => {
     const res = await pedir()
     expect(res.status).toBe(500)
     expect((await res.json()).ok).toBeUndefined()
+    expect(completarBorrado).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['409 con un pago abierto hace menos de una hora', { data: [{ id: 'i1' }], error: null }, 409],
+    ['500 si no se pueden leer los pagos', ERROR_DB, 500],
+  ])('%s: no borra nada', async (_n, intentos, status) => {
+    const rpc = montar({ intentos })
+    expect((await pedir()).status).toBe(status)
+    expect(rpc).not.toHaveBeenCalled()
     expect(completarBorrado).not.toHaveBeenCalled()
   })
 

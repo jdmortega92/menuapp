@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import { Star, Check, TriangleAlert } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
@@ -9,6 +9,8 @@ import Select from '@/components/ui/Select'
 import { formato12h } from '@/lib/time'
 import { formatoPrecio } from '@/lib/precio'
 import { invalidateAll } from '@/lib/swr'
+import { guardarDestacado, quitarDestacado } from '@/lib/destacados'
+import { useRefrescoDiferido } from '@/hooks/useRefrescoDiferido'
 import type { Variante } from '@/types'
 
 type PlatoLite = {
@@ -38,9 +40,8 @@ export function validarPlatoGanador(
 // ── PlatoGanadorForm — sub-tab "Ganador" (Fase 3, espejo de PlatoDelDiaForm) ──
 // Fresh-mount KEYED en platoGanadorSwr?.id ?? 'new', gateado en SWR resuelto;
 // siembra por initializer desde `initial` (el efecto de seeding murió con este
-// form). MISMA SECUENCIA DE GUARDADO que el día: el guardado es delete+insert
-// (id nuevo → remount keyed), así que el tick "✓ Guardado" se muestra ANTES y
-// el invalidateAll corre dentro del timeout de 1.2s.
+// form). MISMA SECUENCIA DE GUARDADO que el día (ver PlatoDelDiaForm): el tick
+// "✓ Guardado" se muestra ANTES y el invalidateAll corre 1.2s después.
 function PlatoGanadorForm({
   restId,
   todosPlatos,
@@ -73,6 +74,11 @@ function PlatoGanadorForm({
   const [guardado, setGuardado] = useState(false)
   const [intento, setIntento] = useState(false)
   const [touched, setTouched] = useState<Record<string, boolean>>({})
+  const [fallo, setFallo] = useState('')
+  const refrescarLuego = useRefrescoDiferido(useCallback(() => {
+    setGuardado(false)
+    void invalidateAll('plato-ganador')
+  }, []))
 
   function getHorarioPlato(platoId: string): { hora_inicio: string; hora_fin: string } | null {
     return horariosPorPlato.get(platoId) ?? null
@@ -85,36 +91,31 @@ function PlatoGanadorForm({
       activo: diaActivo,
       platoId: diaPlatoId,
     })
-    if (Object.keys(errores).length > 0 || !restId) return
+    if (guardando || guardado || Object.keys(errores).length > 0 || !restId) return
+    setFallo('')
     setGuardando(true)
-    const supabase = createClient()
-
-    // Borrar cualquier plato ganador anterior para garantizar exactamente
-    // 0 o 1 fila por restaurante (ver nota en PlatoDelDiaForm).
-    await supabase.from('plato_ganador').delete().eq('restaurante_id', restId)
-
-    await supabase.from('plato_ganador').insert({
-      restaurante_id: restId,
+    const ok = await guardarDestacado(createClient(), 'plato_ganador', restId, {
       plato_id: config.platoId,
       variante_id: config.varianteId || null,
       titulo: config.titulo,
       descripcion: config.descripcion || null,
       activo: true,
     })
-
     setGuardando(false)
+    if (!ok) {
+      setFallo('No pudimos guardar el plato ganador. Revisa tu conexión e intenta de nuevo.')
+      return
+    }
     setGuardado(true)
     // Invalidar DESPUÉS del tick (ver nota de secuencia arriba).
-    setTimeout(() => {
-      setGuardado(false)
-      invalidateAll('plato-ganador')
-    }, 1200)
+    refrescarLuego()
   }
 
   async function desactivar() {
     if (!restId) return
-    const supabase = createClient()
-    await supabase.from('plato_ganador').delete().eq('restaurante_id', restId)
+    setFallo('')
+    const ok = await quitarDestacado(createClient(), 'plato_ganador', restId)
+    if (!ok) setFallo('No pudimos desactivar el plato ganador. Revisa tu conexión e intenta de nuevo.')
     // La revalidación deja platoGanadorSwr en null → la key pasa a 'new' y el
     // form remonta con los defaults (reemplaza el reset manual del config).
     await invalidateAll('plato-ganador')
@@ -266,6 +267,7 @@ function PlatoGanadorForm({
           )
         })()}
 
+        {fallo && <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '10px' }}>{fallo}</div>}
         <Boton onClick={guardar} disabled={guardando || guardado}
           style={{ width: '100%', opacity: valido ? 1 : 0.5, cursor: valido ? 'pointer' : 'default' }}>
           {guardando ? 'Guardando...' : guardado ? <><Icono icono={Check} size={14} /> Guardado</> : activo ? 'Actualizar plato ganador' : 'Guardar plato ganador'}

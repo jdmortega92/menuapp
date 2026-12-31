@@ -1,5 +1,6 @@
 import { PUBLIC_BASE_URL } from '@/lib/urls'
-import { fechaLargaColombia } from '@/lib/fechas'
+import { fechaColombia, fechaLargaColombia } from '@/lib/fechas'
+import { fechaCalendario } from '@/lib/suscripciones'
 import { formatoPrecio } from '@/lib/precio'
 import { envolverHtml, escaparHtml } from './base'
 import type { EmailRenderizado } from './bienvenida'
@@ -24,6 +25,8 @@ export function cobroFallido(p: {
   monto: number
   /** plan_expira: hasta cuando sigue vivo el plan si no paga. */
   planExpira: string
+  /** Hoy en Colombia ('YYYY-MM-DD'). */
+  hoy?: string
 }): EmailRenderizado {
   const nombrePlan = NOMBRE_PLAN[p.plan] ?? p.plan
   const urlSuscripcion = `${PUBLIC_BASE_URL}/suscripcion`
@@ -35,8 +38,13 @@ export function cobroFallido(p: {
     'No te preocupes: no se te cobró nada y tu menú sigue en línea.'
   // La fecha es el dato que hace accionable el correo. Sin ella el copy no puede
   // prometer un plazo, asi que se cae a una frase sin fecha en vez de inventarla.
-  const plazo = fechaLarga
-    ? `Tu plan ${nombrePlan} sigue activo hasta el ${fechaLarga}. Si lo pagas antes de esa fecha, no pierdes nada.`
+  // El rechazo puede llegar DESPUES del vencimiento, durante la espera de un cobro
+  // sin resolver (CIERRE 9): ahi "sigue activo hasta" seria falso.
+  const yaVencio = fechaLarga !== '' && fechaCalendario(p.planExpira) < (p.hoy ?? fechaColombia())
+  const plazo = yaVencio
+    ? `El periodo de tu plan ${nombrePlan} terminó el ${fechaLarga}. Si lo pagas ahora, sigues con todas sus funciones: no borramos nada.`
+    : fechaLarga
+    ?`Tu plan ${nombrePlan} sigue activo hasta el ${fechaLarga}. Si lo pagas antes de esa fecha, no pierdes nada.`
     : `Tu plan ${nombrePlan} sigue activo hasta la fecha de vencimiento. Si lo pagas antes, no pierdes nada.`
   const cierre =
     'No vamos a volver a intentar el cobro automáticamente. Puedes pagar desde tu cuenta en un minuto, ' +

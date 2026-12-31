@@ -3,18 +3,18 @@ import { timingSafeEqual } from 'node:crypto'
 import { createAdminClient } from '@/lib/supabase-admin'
 import {
   calcularChecksumEvento,
-  enmascararTelefono,
   esReferenciaAutomatica,
   parsearReferencia,
   periodoDeReferenciaAutomatica,
   type WompiEvento,
   type WompiNequiToken,
 } from '@/lib/wompi'
-import { credencialesListas, crearFuenteNequi, obtenerParAceptacion } from '@/lib/wompiApi'
 import { entornoDeEvento, entornoWompiActual } from '@/lib/wompiEntorno'
 import { aplicarTransaccionAprobada } from '@/lib/pagos/aplicarTransaccion'
 import { fallarCobroAutomatico } from '@/lib/pagos/cobroFallido'
 import { respuestaWebhook } from '@/lib/pagos/transaccion'
+import { anotarTransaccion } from '@/lib/pagos/intentos'
+import { completarNequi, marcarErrorNequi } from '@/lib/pagos/enrolarNequi'
 
 // PIECE 3 (F4.a-2): webhook de eventos de Wompi. SIN sesion ni cookies (lo
 // llama Wompi server-to-server). Se verifica la firma con WOMPI_EVENTS_SECRET
@@ -155,7 +155,11 @@ export async function POST(request: Request) {
       // Pago MANUAL rechazado. No se escribe nada: el usuario acaba de ver el
       // rechazo en el Checkout y su siguiente intento lleva una referencia
       // nueva (construirReferencia usa Date.now()), asi que no hay nada que
-      // desbloquear ni que avisar por correo.
+      // desbloquear ni que avisar por correo. Solo se anota el id (CIERRE 9): el
+      // intento lo cierra el cron, por si reintenta en el mismo checkout.
+      await anotarTransaccion(admin, {
+        referencia: reference, txId: transaction.id, rechazada: true, etiqueta: 'wompi/eventos',
+      })
       console.info(`[wompi/eventos] pago manual no aprobado restaurante=${restauranteId} status=${status}`)
     }
   }
@@ -238,8 +242,8 @@ export async function POST(request: Request) {
 
 // ── Rama nequi_token.updated (F4.c-4) ────────────────────────────────────
 // GUARDA UN METODO DE PAGO. No es un pago: aqui JAMAS se tocan plan,
-// periodo_plan, fue_pago ni plan_expira, y no se inserta ninguna factura.
-// El cobro automatico llega en F4.c-5; hoy el usuario sigue pagando a mano.
+// periodo_plan, fue_pago ni plan_expira, y no se inserta ninguna factura. Quien
+// cobra despues contra esta fuente es el cron, y solo con la renovacion activada.
 //
 // El evento NO trae reference ni restaurante: el unico enlace con nuestra fila
 // es nequi_token.id, guardado como wompi_token_id al enrolar.
@@ -253,7 +257,7 @@ async function manejarTokenNequi(token: WompiNequiToken) {
   const admin = createAdminClient()
   const { data: fuente, error: errFuente } = await admin
     .from('fuentes_pago')
-    .select('id, restaurante_id, estado')
+    .select('id, restaurante_id, estado, wompi_payment_source_id')
     .eq('wompi_token_id', tokenId)
     .maybeSingle()
   if (errFuente) {
@@ -273,120 +277,39 @@ async function manejarTokenNequi(token: WompiNequiToken) {
     return NextResponse.json({ recibido: true, idempotente: true }, { status: 200 })
   }
 
-  const marcarError = async (razon: string) => {
-    console.error(`[wompi/eventos] nequi fuente=${fuente.id} -> ERROR (${razon})`)
-    await admin
-      .from('fuentes_pago')
-      .update({ estado: 'ERROR', updated_at: new Date().toISOString() })
-      .eq('id', fuente.id)
-      .eq('estado', 'PENDING')
-    return NextResponse.json({ recibido: true, estado: 'ERROR' }, { status: 200 })
-  }
-
   if (status !== 'APPROVED') {
     // Estados finales de rechazo: la UI los muestra y ofrece reintentar.
     if (status === 'DECLINED' || status === 'ERROR' || status === 'VOIDED') {
-      return marcarError(`token ${status}`)
+      await marcarErrorNequi(admin, fuente.id as string, `token ${status}`, 'wompi/eventos')
+      return NextResponse.json({ recibido: true, estado: 'ERROR' }, { status: 200 })
     }
     // PENDING u otro no final: no se escribe nada, ya llegara el definitivo.
     return NextResponse.json({ recibido: true, status }, { status: 200 })
   }
 
   // ── APPROVED: recien aqui existe permiso para crear la fuente de pago ──
-  // Aqui SI hacen falta las dos: publica para releer /merchants (par de
-  // aceptacion fresco) y PRIVADA para crear la fuente de pago.
-  if (!credencialesListas('wompi/eventos', ['publica', 'privada'])) {
-    // Config rota: 500 para que Wompi reintente cuando este arreglada.
-    return NextResponse.json({ error: 'Pasarela no configurada' }, { status: 500 })
-  }
-
-  // customer_email SIEMPRE desde NUESTROS datos (restaurante -> usuario_id ->
-  // auth.users), nunca del payload: misma regla de identidad que la rama de
-  // pago aprobado.
-  const { data: rest, error: errRest } = await admin
-    .from('restaurantes')
-    .select('usuario_id')
-    .eq('id', fuente.restaurante_id)
-    .maybeSingle()
-  if (errRest) {
-    // Transitorio (CIERRE 6b): 500 y Wompi reintenta. ERROR seria definitivo.
-    console.error('[wompi/eventos] lectura del restaurante fallo:', errRest.message)
-    return NextResponse.json({ error: 'DB' }, { status: 500 })
-  }
-  const usuarioId = rest?.usuario_id as string | undefined
-  let email: string | undefined
-  if (usuarioId) {
-    try {
-      const { data: authData, error: authErr } = await admin.auth.admin.getUserById(usuarioId)
-      // Solo 'user_not_found' es definitivo (CIERRE 6b). Cualquier otro fallo es
-      // transitorio, como errRest: 500 y Wompi reintenta.
-      if (authErr && authErr.code !== 'user_not_found') {
-        console.error('[wompi/eventos] lookup del dueno fallo:', authErr.message)
-        return NextResponse.json({ error: 'DB' }, { status: 500 })
-      }
-      email = authData?.user?.email ?? undefined
-    } catch {
-      console.error('[wompi/eventos] lookup del dueno lanzo')
-      return NextResponse.json({ error: 'DB' }, { status: 500 })
-    }
-  }
-  // Sin dueno resoluble no hay a nombre de quien crear la fuente, y reintentar
-  // no lo va a arreglar: se marca ERROR en vez de dejar a Wompi reintentando.
-  if (!email) return marcarError('sin email del dueno')
-
-  // Par de aceptacion FRESCO: el que se capturo al enrolar ya cumplio su papel
-  // (evidencia) y reusarlo daria 422 "ya fue usado" — son de un solo uso.
-  const par = await obtenerParAceptacion('wompi/eventos')
-  if (!par.ok) {
-    return NextResponse.json({ error: 'Consentimiento no disponible' }, { status: 500 })
-  }
-
-  const creada = await crearFuenteNequi({ tokenId, email, par: par.datos }, 'wompi/eventos')
-  if (!creada.ok) {
-    // Red caida o 5xx de Wompi: transitorio, 500 y que reintente.
-    if (creada.status === 0 || creada.status >= 500) {
-      return NextResponse.json({ error: 'Pasarela no disponible' }, { status: 500 })
-    }
-    // 4xx: no se arregla solo (token vencido, consentimiento gastado...).
-    return marcarError(`payment_sources ${creada.status}`)
-  }
-
-  // COMPARE-AND-SWAP sobre estado='PENDING': si dos entregas del mismo evento
-  // corren a la vez, solo UNA escribe. La que pierde no reintenta ni falla.
-  const { data: actualizada, error: errUpd } = await admin
-    .from('fuentes_pago')
-    .update({
-      estado: 'AVAILABLE',
-      wompi_payment_source_id: creada.datos.id,
-      // public_data trae phone Y phone_number duplicados; se prefiere
-      // phone_number y se cae al del evento. Enmascarado SIEMPRE.
-      telefono_enmascarado: enmascararTelefono(
-        creada.datos.public_data?.phone_number ??
-          creada.datos.public_data?.phone ??
-          token.phone_number ??
-          token.phone
-      ),
-      predeterminada: true,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', fuente.id)
-    .eq('estado', 'PENDING')
-    .select('id')
-
-  if (errUpd) {
-    // 23505 = violacion de unicidad (uq_fuentes_pago_wompi_id o la
-    // predeterminada): otra entrega ya dejo la fila lista. Es la idempotencia
-    // funcionando, no un fallo — 200, nunca 500.
-    if (errUpd.code === '23505') {
+  // El resto es el camino compartido con el cron (lib/pagos/enrolarNequi). Lo
+  // transitorio responde 500 para que Wompi reintente.
+  const r = await completarNequi(
+    admin,
+    {
+      id: fuente.id as string,
+      restaurante_id: fuente.restaurante_id as string,
+      wompi_payment_source_id: fuente.wompi_payment_source_id as number | null,
+    },
+    { id: tokenId, telefono: token.phone_number ?? token.phone },
+    'wompi/eventos'
+  )
+  switch (r.tipo) {
+    case 'disponible':
+      return NextResponse.json({ recibido: true, estado: 'AVAILABLE' }, { status: 200 })
+    case 'pendiente':
+      return NextResponse.json({ recibido: true, estado: 'PENDING' }, { status: 200 })
+    case 'idempotente':
       return NextResponse.json({ recibido: true, idempotente: true }, { status: 200 })
-    }
-    console.error('[wompi/eventos] update de fuente nequi fallo:', errUpd.message)
-    return NextResponse.json({ error: 'DB' }, { status: 500 })
+    case 'error':
+      return NextResponse.json({ recibido: true, estado: 'ERROR' }, { status: 200 })
+    case 'reintentar':
+      return NextResponse.json({ error: r.mensaje }, { status: 500 })
   }
-  if (!actualizada || actualizada.length === 0) {
-    return NextResponse.json({ recibido: true, idempotente: true }, { status: 200 })
-  }
-
-  console.info(`[wompi/eventos] fuente NEQUI disponible restaurante=${fuente.restaurante_id}`)
-  return NextResponse.json({ recibido: true, estado: 'AVAILABLE' }, { status: 200 })
 }

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase-server'
+import { createAdminClient } from '@/lib/supabase-admin'
+import { demasiadosIntentos, registrarIntento } from '@/lib/pagos/intentos'
 import { centavosDe, type Periodo } from '@/lib/planes'
 import { construirReferencia, firmaIntegridad, construirUrlCheckout } from '@/lib/wompi'
 import { fechaColombia, fechaLargaColombia } from '@/lib/fechas'
@@ -62,26 +64,29 @@ export async function POST(request: Request) {
   // Wompi lo frenan). Cualquier fuente, no solo la viva: una revocada despues
   // del reclamo sigue teniendo el cobro en vuelo. Si la lectura falla, NO se
   // cobra (fail-closed: es plata).
-  const { data: fuentes, error: fuentesError } = await supabase
-    .from('fuentes_pago')
-    .select('ultimo_cobro_estado, ultimo_cobro_periodo')
-    .eq('restaurante_id', rest.id)
-    .in('ultimo_cobro_estado', ['INICIADO', 'REVISION'])
-  if (fuentesError) {
-    console.error('[wompi/checkout] lectura de fuentes fallo:', fuentesError.message)
-    return NextResponse.json({ error: 'No pudimos iniciar el pago. Intenta de nuevo.' }, { status: 500 })
-  }
-  const enVuelo = cobroEnVuelo(fuentes ?? [], rest.plan_expira as string | null)
-  if (enVuelo) {
+  const hoy = fechaColombia()
+  const bloqueoPorCobro = async (): Promise<NextResponse | null> => {
+    const { data: fuentes, error: fuentesError } = await supabase
+      .from('fuentes_pago')
+      .select('ultimo_cobro_estado, ultimo_cobro_periodo')
+      .eq('restaurante_id', rest.id)
+      .in('ultimo_cobro_estado', ['INICIADO', 'REVISION'])
+    if (fuentesError) {
+      console.error('[wompi/checkout] lectura de fuentes fallo:', fuentesError.message)
+      return NextResponse.json({ error: 'No pudimos iniciar el pago. Intenta de nuevo.' }, { status: 500 })
+    }
+    const enVuelo = cobroEnVuelo(fuentes ?? [], rest.plan_expira as string | null, hoy)
+    if (!enVuelo) return null
     console.info(`[wompi/checkout] pago manual bloqueado por cobro automatico ${enVuelo} restaurante=${rest.id}`)
     return NextResponse.json({ error: MENSAJE_COBRO_EN_VUELO[enVuelo] }, { status: 409 })
   }
+  const bloqueo = await bloqueoPorCobro()
+  if (bloqueo) return bloqueo
 
   // ── BAJADAS: se eligen al vencer (CIERRE 6a) ──
   // Una bajada de plan o un paso a mensual con tiempo pagado por delante no se
   // cobra: le quemaria al usuario lo que ya pago. La MISMA regla que pinta la
   // hoja informativa de /suscripcion (lib/cambioPlan).
-  const hoy = fechaColombia()
   const actual = {
     plan: rest.plan as string | null,
     periodo: rest.periodo_plan as string | null,
@@ -154,6 +159,39 @@ export async function POST(request: Request) {
     customerEmail: user.email,
     expirationTime,
   })
+
+  // ── REGISTRO DEL INTENTO (CIERRE 9) ──
+  // Antes de entregar el enlace: si el webhook se pierde y el dueno cierra la
+  // pestana, esta fila es lo unico que le permite al cron encontrar el pago. Sin
+  // registro no hay enlace. Va con service role: la tabla no tiene politicas.
+  const admin = createAdminClient()
+  try {
+    if (await demasiadosIntentos(admin, rest.id)) {
+      return NextResponse.json(
+        { error: 'Abriste el pago muchas veces seguidas. Espera una hora e intenta de nuevo.' },
+        { status: 429 }
+      )
+    }
+  } catch (e) {
+    console.error('[wompi/checkout] lectura de intentos fallo:', e instanceof Error ? e.message : 'error')
+    return NextResponse.json({ error: 'No pudimos iniciar el pago. Intenta de nuevo.' }, { status: 500 })
+  }
+  const registrado = await registrarIntento(admin, {
+    referencia: reference,
+    restauranteId: rest.id,
+    plan: plan as Plan,
+    periodo: periodo as Periodo,
+    montoCentavos: amountInCents,
+    etiqueta: 'wompi/checkout',
+  })
+  if (!registrado) {
+    return NextResponse.json({ error: 'No pudimos iniciar el pago. Intenta de nuevo.' }, { status: 500 })
+  }
+  // El cron reclama el periodo y DESPUES mira los intentos; aqui se anota el
+  // intento y DESPUES se mira el reclamo. Si los dos corren a la vez, al menos
+  // uno ve al otro.
+  const bloqueoTardio = await bloqueoPorCobro()
+  if (bloqueoTardio) return bloqueoTardio
 
   return NextResponse.json({ url, reference })
 }

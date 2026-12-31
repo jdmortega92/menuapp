@@ -4,6 +4,7 @@ import { memo, useState } from 'react'
 import { Check, Clock, TriangleAlert } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import { useCierreDiferido } from '@/hooks/useCierreDiferido'
 import { createClient } from '@/lib/supabase-browser'
 import Select from '@/components/ui/Select'
 import { formato12h } from '@/lib/time'
@@ -163,6 +164,10 @@ function PromoForm({
   const [guardando, setGuardando] = useState(false)
   const [guardado, setGuardado] = useState(false)
   const [busquedaPlatos, setBusquedaPlatos] = useState('')
+  const [fallo, setFallo] = useState('')
+  const cerrarLuego = useCierreDiferido(onClose)
+  // Se fija al abrir (ver ComboForm).
+  const [wasActive] = useState<boolean>(() => promoInicial?.activo ?? true)
 
   function getHorarioPlato(platoId: string): { hora_inicio: string; hora_fin: string } | null {
     return horariosPorPlato.get(platoId) ?? null
@@ -172,7 +177,8 @@ function PromoForm({
     setIntento(true)
     setTouched({ nombre: true, tipo: true, valor: true, dias: true, platos: true })
     const errores = validarPromo(promo, promos, null, todosPlatos)
-    if (Object.keys(errores).length > 0 || !restId) return
+    if (guardando || guardado || Object.keys(errores).length > 0 || !restId) return
+    setFallo('')
     setGuardando(true)
     const supabase = createClient()
 
@@ -187,7 +193,7 @@ function PromoForm({
       activo: false,
     }).select().single()
 
-    if (error || !promoData) { setGuardando(false); alert('Error al crear promo'); return }
+    if (error || !promoData) return fallar('No pudimos crear la promo. Revisa tu conexión e intenta de nuevo.', error)
 
     // Step 2: insert junction rows
     if (promo.platoIds.length > 0) {
@@ -195,28 +201,35 @@ function PromoForm({
         promo.platoIds.map(item => ({ promo_id: promoData.id, plato_id: item.plato_id, variante_id: item.variante_id }))
       )
       if (ppError) {
+        // Se deshace para que reintentar no deje dos promos.
         await supabase.from('promos').delete().eq('id', promoData.id)
-        setGuardando(false)
-        alert('Error al asociar platos a la promo')
-        return
+        return fallar('No pudimos crear la promo. Revisa tu conexión e intenta de nuevo.', ppError)
       }
     }
 
     // Step 3: activate the promo so the public menu picks it up complete
-    const { error: actError } = await supabase.from('promos')
+    const { data: activadas, error: actError } = await supabase.from('promos')
       .update({ activo: true })
       .eq('id', promoData.id)
+      .select('id')
 
-    if (actError) {
-      setGuardando(false)
-      alert('Error al activar la promo')
-      return
+    if (actError || !activadas?.length) {
+      await supabase.from('promos').delete().eq('id', promoData.id)
+      return fallar('No pudimos crear la promo. Revisa tu conexión e intenta de nuevo.', actError)
     }
 
     await invalidateAll('promos')
     setGuardando(false)
     setGuardado(true)
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
+  }
+
+  // Lo escrito se queda en el formulario; la lista se refresca por si algo quedó a medias.
+  function fallar(texto: string, error: unknown) {
+    console.error('[promo]', error)
+    setGuardando(false)
+    setFallo(texto)
+    void invalidateAll('promos')
   }
 
   async function actualizar() {
@@ -224,54 +237,50 @@ function PromoForm({
     setIntento(true)
     setTouched({ nombre: true, tipo: true, valor: true, dias: true, platos: true })
     const errores = validarPromo(promo, promos, promoInicial.id, todosPlatos)
-    if (Object.keys(errores).length > 0) return
+    if (guardando || guardado || Object.keys(errores).length > 0) return
+    setFallo('')
     setGuardando(true)
     const supabase = createClient()
 
-    const wasActive = promoInicial.activo ?? true
-
     // Step 1: update fields and deactivate so public menu can't see partial state
-    const { error } = await supabase.from('promos').update({
+    const { data: cambiadas, error } = await supabase.from('promos').update({
       nombre: promo.nombre,
       descripcion: promo.descripcion || null,
       tipo: promo.tipo,
       valor: promo.valor ? parseInt(promo.valor) : null,
       dias: promo.dias,
       activo: false,
-    }).eq('id', promoInicial.id)
+    }).eq('id', promoInicial.id).select('id')
 
-    if (error) { setGuardando(false); alert('Error al actualizar promo'); return }
+    if (error || !cambiadas?.length) {
+      return fallar('No pudimos guardar los cambios. Revisa tu conexión e intenta de nuevo.', error)
+    }
 
-    // Step 2: delete old junction rows
-    await supabase.from('promo_platos').delete().eq('promo_id', promoInicial.id)
+    // Step 2: delete old junction rows. Si falla no se insertan: quedarían repetidas.
+    const aMedias = 'No pudimos terminar de guardar y la promo quedó desactivada. Intenta de nuevo para activarla.'
+    const { error: delError } = await supabase.from('promo_platos').delete().eq('promo_id', promoInicial.id)
+    if (delError) return fallar(aMedias, delError)
 
     // Step 3: insert new junction rows
     if (promo.platoIds.length > 0) {
       const { error: ppError } = await supabase.from('promo_platos').insert(
         promo.platoIds.map(item => ({ promo_id: promoInicial.id, plato_id: item.plato_id, variante_id: item.variante_id }))
       )
-      if (ppError) {
-        setGuardando(false)
-        alert('Error al asociar platos a la promo. La promo quedó desactivada.')
-        return
-      }
+      if (ppError) return fallar(aMedias, ppError)
     }
 
     // Step 4: restore original active state
-    const { error: actError } = await supabase.from('promos')
+    const { data: activadas, error: actError } = await supabase.from('promos')
       .update({ activo: wasActive })
       .eq('id', promoInicial.id)
+      .select('id')
 
-    if (actError) {
-      setGuardando(false)
-      alert('Error al reactivar la promo. Puedes activarla manualmente desde la lista.')
-      return
-    }
+    if (actError || !activadas?.length) return fallar(aMedias, actError)
 
     await invalidateAll('promos')
     setGuardando(false)
     setGuardado(true)
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
   }
 
   const errores = validarPromo(promo, promos, promoInicial?.id ?? null, todosPlatos)
@@ -559,6 +568,7 @@ function PromoForm({
           {errores.conflicto}
         </div>
       )}
+      {fallo && <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '10px' }}>{fallo}</div>}
       <div style={{ display: 'flex', gap: '8px' }}>
         <Boton onClick={promoInicial ? actualizar : agregar} disabled={guardando || guardado}
           style={{ flex: 1, opacity: valido ? 1 : 0.5, cursor: valido ? 'pointer' : 'default' }}>

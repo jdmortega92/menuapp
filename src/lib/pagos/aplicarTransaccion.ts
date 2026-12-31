@@ -4,7 +4,9 @@
 //     a EXACTAMENTE las respuestas HTTP de antes (lib/pagos/transaccion.respuestaWebhook);
 //   - el retorno del checkout /api/wompi/confirmar-pago (origen 'retorno');
 //   - la conciliacion del cron, lib/pagos/conciliarCobros (origen 'conciliacion',
-//     CIERRE 5b), cuando el GET a Wompi muestra un APPROVED que el webhook no trajo.
+//     CIERRE 5b), cuando el GET a Wompi muestra un APPROVED que el webhook no trajo;
+//   - el barrido de pagos manuales del cron, lib/pagos/barridoIntentos (origen
+//     'intentos', CIERRE 9).
 // Es idempotente por construccion: la factura con numero == reference es la
 // huella, y aplicar_pago_aprobado la inserta con ON CONFLICT (numero) DO NOTHING,
 // asi que el segundo que llegue (webhook o retorno) recibe 'duplicado' y no
@@ -27,22 +29,50 @@ import { textoMonto, type MotivoSinAplicar } from '@/lib/email/templates/pagoSin
 import { esIdTransaccionValido, motivoMontoInvalido, type ResultadoAplicar } from './transaccion'
 import { FILTRO_ORIGEN_APROBADO } from './cobroEstado'
 import { decidirCobroAutomatico } from './conciliacion'
-import { fallarCobroAutomatico, type MarcaFallo } from './cobroFallido'
+import { fallarCobroAutomatico, MARCA_REEMBOLSADO, type MarcaFallo } from './cobroFallido'
+import { cerrarIntento } from './intentos'
 
-export type OrigenPago = 'webhook' | 'retorno' | 'conciliacion'
+export type OrigenPago = 'webhook' | 'retorno' | 'conciliacion' | 'intentos'
 
 const ETIQUETA: Record<OrigenPago, string> = {
+  intentos: 'cron/intentos',
   webhook: 'wompi/eventos',
   retorno: 'wompi/confirmar-pago',
   conciliacion: 'cron/conciliacion',
 }
 
 /** Aplica una transaccion APPROVED. El llamador garantiza status === 'APPROVED'
- *  (el webhook por la firma, el retorno por el GET a Wompi). */
+ *  (el webhook por la firma, los demas por el GET a Wompi).
+ *
+ *  Es tambien quien cierra el intento de un pago MANUAL (CIERRE 9): el que vio el
+ *  desenlace lo escribe, venga por donde venga. Con 'conflicto' o 'error' queda
+ *  ABIERTO a proposito: el cron lo vuelve a mirar. */
 export async function aplicarTransaccionAprobada(
   transaction: WompiTransaction,
   origen: OrigenPago
 ): Promise<ResultadoAplicar> {
+  const resultado = await aplicar(transaction, origen)
+  const reference = transaction.reference
+  const cierre = cierreDeIntento(resultado)
+  if (cierre && typeof reference === 'string' && !esReferenciaAutomatica(reference)) {
+    await cerrarIntento(createAdminClient(), {
+      referencia: reference,
+      estado: cierre,
+      txId: transaction.id,
+      etiqueta: ETIQUETA[origen],
+    })
+  }
+  return resultado
+}
+
+function cierreDeIntento(r: ResultadoAplicar): 'APROBADO' | 'SIN_APLICAR' | null {
+  if (r.tipo === 'aplicado' || r.tipo === 'duplicado') return 'APROBADO'
+  // Aprobado y sin aplicar: ya salio la alerta al admin y repetirlo no cambia nada.
+  if (r.tipo === 'monto_invalido' || r.tipo === 'restaurante_inexistente') return 'SIN_APLICAR'
+  return null
+}
+
+async function aplicar(transaction: WompiTransaction, origen: OrigenPago): Promise<ResultadoAplicar> {
   const etq = ETIQUETA[origen]
   const reference = transaction.reference
   // La referencia la emitimos nosotros (embebe restaurante/plan/periodo).
@@ -120,12 +150,29 @@ export async function aplicarTransaccionAprobada(
   // cancelo, aplicar_pago_aprobado le borraria la cancelacion. Nada se escribe
   // en restaurantes ni en facturas: la plata entro y la resuelve un humano.
   if (esReferenciaAutomatica(reference)) {
+    // Un reembolso ya hecho a mano (resolver_cobro_revision) no se aplica: en
+    // Wompi la transaccion puede seguir APPROVED, y reabrir el link de retorno
+    // daria un plan que ya se devolvio (CIERRE 9).
+    const { data: filasPeriodo, error: errPeriodo } = await admin
+      .from('fuentes_pago')
+      .select('ultimo_cobro_error')
+      .eq('restaurante_id', restauranteId)
+      .eq('ultimo_cobro_periodo', periodoDeReferenciaAutomatica(reference))
+    if (errPeriodo) {
+      console.error(`[${etq}] lectura del cobro fallo reference=${reference}:`, errPeriodo.message)
+      return { tipo: 'error' }
+    }
+    if ((filasPeriodo ?? []).some((f) => f.ultimo_cobro_error === MARCA_REEMBOLSADO)) {
+      console.warn(`[${etq}] cobro automatico ya reembolsado, no se aplica reference=${reference}`)
+      return { tipo: 'estado_cambio', motivo: 'reembolsado' }
+    }
+
     const guarda = decidirCobroAutomatico(reference, restauranteId, restPrev)
     if (guarda.accion === 'revision') {
       console.error(`[${etq}] cobro automatico no corresponde a la fila reference=${reference} motivo=${guarda.motivo}`)
       // La conciliacion marca y alerta por su cuenta (decidirTrasAplicar).
       if (origen === 'conciliacion') return { tipo: 'estado_cambio', motivo: guarda.motivo }
-      const marca = await marcarRevisionCobroAutomatico(admin, transaction, restauranteId, guarda.motivo, etq)
+      const { marca, fuenteId } = await marcarRevisionCobroAutomatico(admin, transaction, restauranteId, guarda.motivo, etq)
       // Sin marca escrita, 500: Wompi reentrega y se vuelve a intentar.
       if (marca === 'error') return { tipo: 'error' }
       // Solo si esta entrega gano la marca (las reentregas no re-alertan) o si no
@@ -133,7 +180,7 @@ export async function aplicarTransaccionAprobada(
       if (marca === 'marcado' || marca === 'sin_fuente') {
         const txId = esIdTransaccionValido(transaction.id) ? transaction.id : null
         const monto = textoMonto(transaction.amount_in_cents, transaction.currency)
-        await enviarAlertaRevision([{ restauranteId, motivo: guarda.motivo, referencia: reference, txId, monto }], etq, 'pago')
+        await enviarAlertaRevision([{ restauranteId, ...(fuenteId ? { fuenteId } : {}), motivo: guarda.motivo, referencia: reference, txId, monto }], etq, 'pago')
       }
       return { tipo: 'estado_cambio', motivo: guarda.motivo }
     }
@@ -159,7 +206,12 @@ export async function aplicarTransaccionAprobada(
       planExpira: restPrev.plan_expira as string | null,
     },
     { plan, periodo },
-    new Date()
+    // Una renovacion automatica corre desde E aunque se apruebe despues, durante
+    // la espera (CIERRE 9): el plan siguio activo esos dias y el cliente pago el
+    // periodo que empieza en E. Mediodia en Colombia: cualquier hora de ese dia.
+    esReferenciaAutomatica(reference)
+      ? new Date(`${periodoDeReferenciaAutomatica(reference)}T12:00:00-05:00`)
+      : new Date()
   )
   // FACTURA + PLAN EN UNA SOLA TRANSACCION (CIERRE 3, C-1 / D-HIGH-2): la
   // funcion inserta la factura con ON CONFLICT (numero) DO NOTHING y solo si
@@ -277,15 +329,16 @@ export async function aplicarTransaccionAprobada(
       etq
     )
     const marca = periodoDeReferenciaAutomatica(reference!)
-      ? await marcarRevisionCobroAutomatico(admin, transaction, restauranteId, `aprobado sin aplicar: ${motivo}`, etq)
+      ? (await marcarRevisionCobroAutomatico(admin, transaction, restauranteId, `aprobado sin aplicar: ${motivo}`, etq)).marca
       : 'sin_fuente'
     return alertada && marca !== 'error' ? resultado : { tipo: 'error' }
   }
 }
 
 // ── REVISION de un cobro automatico (CIERRE 6a) ──────────────────────────
-// Por el camino compartido de fallo (CAS desde NULL o INICIADO, sin correo al
-// dueno: no sabemos que decirle). Se marca la fila que reclamo ESE periodo. La
+// Por el camino compartido de fallo (sin correo al dueno: no sabemos que
+// decirle). Solo se llama con un APPROVED que no se pudo aplicar, por eso
+// pagoAprobado: marca aunque la fila ya estuviera en FALLIDO (CIERRE 9). Se marca la fila que reclamo ESE periodo. La
 // alerta es de quien llama.
 async function marcarRevisionCobroAutomatico(
   admin: ReturnType<typeof createAdminClient>,
@@ -293,7 +346,7 @@ async function marcarRevisionCobroAutomatico(
   restauranteId: string,
   motivo: string,
   etq: string
-): Promise<MarcaFallo | 'sin_fuente'> {
+): Promise<{ marca: MarcaFallo | 'sin_fuente'; fuenteId?: string }> {
   const reference = transaction.reference as string
   const periodoFacturado = periodoDeReferenciaAutomatica(reference)
 
@@ -304,15 +357,30 @@ async function marcarRevisionCobroAutomatico(
     .eq('ultimo_cobro_periodo', periodoFacturado)
   if (error) {
     console.error(`[${etq}] lectura de la fuente para REVISION fallo restaurante=${restauranteId}:`, error.message)
-    return 'error'
+    return { marca: 'error' }
   }
   if (!fuentes || fuentes.length === 0) {
     console.error(`[${etq}] cobro automatico sin fuente que marcar restaurante=${restauranteId} periodo=${periodoFacturado}`)
-    return 'sin_fuente'
+    return { marca: 'sin_fuente' }
   }
 
+  let fuenteId: string | undefined
   let resultado: MarcaFallo = 'ya_registrado'
   for (const f of fuentes) {
+    // El id que trae este pago, si la fila no lo tenia (el POST no respondio): sin
+    // el, la conciliacion diaria no vuelve a mirarla (CIERRE 9).
+    if (esIdTransaccionValido(transaction.id)) {
+      const { error: errId } = await admin
+        .from('fuentes_pago')
+        .update({ ultimo_cobro_tx_id: transaction.id, updated_at: new Date().toISOString() })
+        .eq('id', f.id)
+        .eq('ultimo_cobro_periodo', periodoFacturado)
+        .is('ultimo_cobro_tx_id', null)
+      if (errId) {
+        console.error(`[${etq}] el id del pago no se pudo guardar restaurante=${restauranteId}:`, errId.message)
+        return { marca: 'error' }
+      }
+    }
     const { marca } = await fallarCobroAutomatico(admin, {
       fuenteId: f.id as string,
       restauranteId,
@@ -320,11 +388,14 @@ async function marcarRevisionCobroAutomatico(
       destino: 'REVISION',
       motivo,
       etiqueta: etq,
+      pagoAprobado: true,
     })
-    if (marca === 'marcado') resultado = 'marcado'
-    else if (marca === 'error' && resultado !== 'marcado') resultado = 'error'
+    if (marca === 'marcado') {
+      resultado = 'marcado'
+      fuenteId = f.id as string
+    } else if (marca === 'error' && resultado !== 'marcado') resultado = 'error'
   }
-  return resultado
+  return { marca: resultado, fuenteId }
 }
 
 // ── Marca de exito del cobro automatico (CIERRE 5b) ──────────────────────

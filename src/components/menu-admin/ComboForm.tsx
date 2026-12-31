@@ -4,6 +4,7 @@ import { memo, useMemo, useState } from 'react'
 import { Check, Clock, TriangleAlert } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
+import { useCierreDiferido } from '@/hooks/useCierreDiferido'
 import { createClient } from '@/lib/supabase-browser'
 import Select from '@/components/ui/Select'
 import TimePicker from '@/components/ui/TimePicker'
@@ -96,6 +97,11 @@ function ComboForm({
   const [guardando, setGuardando] = useState(false)
   const [guardado, setGuardado] = useState(false)
   const [busquedaPlatos, setBusquedaPlatos] = useState('')
+  const [fallo, setFallo] = useState('')
+  const cerrarLuego = useCierreDiferido(onClose)
+  // Se fija al abrir: tras un guardado a medias la lista ya dice "inactivo", y
+  // reintentar lo dejaría apagado.
+  const [wasActive] = useState<boolean>(() => comboInicial?.activo ?? true)
 
   function getHorarioPlato(platoId: string): { hora_inicio: string; hora_fin: string } | null {
     return horariosPorPlato.get(platoId) ?? null
@@ -117,7 +123,8 @@ function ComboForm({
     setIntento(true)
     setTouched({ nombre: true, precio: true, platos: true })
     const errores = validarCombo(combo, todosPlatos)
-    if (Object.keys(errores).length > 0 || !restId) return
+    if (guardando || guardado || Object.keys(errores).length > 0 || !restId) return
+    setFallo('')
     setGuardando(true)
     const supabase = createClient()
 
@@ -134,7 +141,7 @@ function ComboForm({
       horario_fin: combo.horaFin || null,
     }).select().single()
 
-    if (error || !comboData) { setGuardando(false); alert('Error al crear combo'); return }
+    if (error || !comboData) return fallar('No pudimos crear el combo. Revisa tu conexión e intenta de nuevo.', error)
 
     // Step 2: insert junction rows
     if (combo.platoIds.length > 0) {
@@ -146,28 +153,35 @@ function ComboForm({
         }))
       )
       if (cpError) {
+        // Se deshace para que reintentar no deje dos combos.
         await supabase.from('combos').delete().eq('id', comboData.id)
-        setGuardando(false)
-        alert('Error al asociar platos al combo')
-        return
+        return fallar('No pudimos crear el combo. Revisa tu conexión e intenta de nuevo.', cpError)
       }
     }
 
     // Step 3: activate the combo so the public menu picks it up complete
-    const { error: actError } = await supabase.from('combos')
+    const { data: activados, error: actError } = await supabase.from('combos')
       .update({ activo: true })
       .eq('id', comboData.id)
+      .select('id')
 
-    if (actError) {
-      setGuardando(false)
-      alert('Error al activar el combo')
-      return
+    if (actError || !activados?.length) {
+      await supabase.from('combos').delete().eq('id', comboData.id)
+      return fallar('No pudimos crear el combo. Revisa tu conexión e intenta de nuevo.', actError)
     }
 
     await invalidateAll('combos')
     setGuardando(false)
     setGuardado(true)
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
+  }
+
+  // Lo escrito se queda en el formulario; la lista se refresca por si algo quedó a medias.
+  function fallar(texto: string, error: unknown) {
+    console.error('[combo]', error)
+    setGuardando(false)
+    setFallo(texto)
+    void invalidateAll('combos')
   }
 
   async function actualizar() {
@@ -175,14 +189,13 @@ function ComboForm({
     setIntento(true)
     setTouched({ nombre: true, precio: true, platos: true })
     const errores = validarCombo(combo, todosPlatos)
-    if (Object.keys(errores).length > 0) return
+    if (guardando || guardado || Object.keys(errores).length > 0) return
+    setFallo('')
     setGuardando(true)
     const supabase = createClient()
 
-    const wasActive = comboInicial.activo ?? true
-
     // Step 1: update fields and deactivate so public menu can't see partial state
-    const { error } = await supabase.from('combos').update({
+    const { data: cambiados, error } = await supabase.from('combos').update({
       nombre: combo.nombre,
       descripcion: combo.descripcion || null,
       precio: parseInt(combo.precio),
@@ -191,12 +204,16 @@ function ComboForm({
       horario_inicio: combo.horaInicio || null,
       horario_fin: combo.horaFin || null,
       activo: false,
-    }).eq('id', comboInicial.id)
+    }).eq('id', comboInicial.id).select('id')
 
-    if (error) { setGuardando(false); alert('Error al actualizar combo'); return }
+    if (error || !cambiados?.length) {
+      return fallar('No pudimos guardar los cambios. Revisa tu conexión e intenta de nuevo.', error)
+    }
 
-    // Step 2: delete old junction rows
-    await supabase.from('combo_platos').delete().eq('combo_id', comboInicial.id)
+    // Step 2: delete old junction rows. Si falla no se insertan: quedarían repetidas.
+    const aMedias = 'No pudimos terminar de guardar y el combo quedó desactivado. Intenta de nuevo para activarlo.'
+    const { error: delError } = await supabase.from('combo_platos').delete().eq('combo_id', comboInicial.id)
+    if (delError) return fallar(aMedias, delError)
 
     // Step 3: insert new junction rows
     if (combo.platoIds.length > 0) {
@@ -207,28 +224,21 @@ function ComboForm({
           variante_id: item.variante_id,
         }))
       )
-      if (cpError) {
-        setGuardando(false)
-        alert('Error al asociar platos al combo. El combo quedó desactivado.')
-        return
-      }
+      if (cpError) return fallar(aMedias, cpError)
     }
 
     // Step 4: restore original active state
-    const { error: actError } = await supabase.from('combos')
+    const { data: activados, error: actError } = await supabase.from('combos')
       .update({ activo: wasActive })
       .eq('id', comboInicial.id)
+      .select('id')
 
-    if (actError) {
-      setGuardando(false)
-      alert('Error al reactivar el combo. Puedes activarlo manualmente desde la lista.')
-      return
-    }
+    if (actError || !activados?.length) return fallar(aMedias, actError)
 
     await invalidateAll('combos')
     setGuardando(false)
     setGuardado(true)
-    setTimeout(() => onClose(), 1200)
+    cerrarLuego()
   }
 
   const errores = validarCombo(combo, todosPlatos)
@@ -413,6 +423,7 @@ function ComboForm({
           </div>
         )
       })()}
+      {fallo && <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '10px' }}>{fallo}</div>}
       <div style={{ display: 'flex', gap: '8px' }}>
         <Boton onClick={comboInicial ? actualizar : agregar} disabled={guardando || guardado}
           style={{ flex: 1, opacity: valido ? 1 : 0.5, cursor: valido ? 'pointer' : 'default' }}>

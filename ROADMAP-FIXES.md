@@ -498,6 +498,39 @@ Decision 2026-07-03: Julian mantiene $15k/$29k mensual ($150k/$290k anual, ~2 me
 
 ## Items
 
+### CIERRE 9 - Pagos listos para el primer cobro - EN CURSO
+- **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Migracion probada en una replica de produccion, sin correr en produccion. El freno sigue puesto: NEXT_PUBLIC_COBRO_AUTOMATICO sin definir. Cubre las etapas 1 y 2 de "ETAPAS PENDIENTES DESPUES DE 8b".
+- **ORDEN DE DESPLIEGUE**:
+  - 1. Migracion 20270101000000_pagos_cierre9.sql, ANTES del deploy. Solo agrega, no afecta el codigo que hoy esta en produccion. Sin ella el checkout nuevo responde 500.
+  - 2. Sonda en sandbox, mejor antes del deploy: node --env-file=.env.local scripts/probar-wompi.mjs ID_DE_TRANSACCION. Dice si Wompi deja buscar un pago por su referencia.
+  - 3. Deploy, con el freno puesto.
+  - 4. Soltar el freno (etapa 3) solo si la sonda dice SIRVE, primero con el UUID de un solo restaurante y despues con true. Cada cambio exige redesplegar. Soltarlo cuando a ese restaurante le falten mas de 5 dias para vencer: si ya recibio el correo de que su plan no se renueva, se le cobraria despues de decirle que no. Antes de pasar a true, revisar lo mismo en todos los que tengan la renovacion encendida. Si no sirve, los pagos manuales abandonados no se cierran solos y cada uno frena el cobro automatico de ese restaurante. Probar tambien en sandbox un rechazo y un reintento en el mismo checkout.
+  - Para volver atras: primero el codigo, despues la migracion.
+- **Hecho, pagos**:
+  - Con un cobro INICIADO o REVISION el plan sigue activo hasta E+7. Si se aprueba en ese tiempo, el periodo nuevo corre desde E. Despues vence, se puede pagar a mano y llega una alerta.
+  - REVISION se vuelve a consultar cada dia. A mano se cierra con resolver_cobro_revision (NO_COBRADO o REEMBOLSADO); la alerta trae la linea SQL lista para pegar.
+  - /suscripcion dice la verdad con un cobro sin resolver y no ofrece pagar de nuevo.
+  - Una referencia repetida (422) va a REVISION, nunca a "no se te cobro nada".
+  - La marca de periodo cobrado sobrevive a quitar y volver a guardar el Nequi.
+  - Nequi queda listo solo si Wompi dice AVAILABLE; el cron pregunta por los que quedaron a medias y los cierra a las 24 horas.
+  - Cada pago manual deja registro en intentos_pago. El cron recupera los aprobados cuyo aviso se perdio.
+  - No se cobra solo a quien tiene un pago manual en curso, ni a quien pago, cancelo o apago la renovacion mientras corria el cron.
+  - Lo que sigue en REVISION se recuerda al admin cada dia hasta resolverlo.
+  - NEXT_PUBLIC_COBRO_AUTOMATICO acepta exactamente true (todos) o el UUID de un restaurante (solo ese). Cualquier otro valor es apagado. A quien queda fuera le llega el correo de que su plan vence, no el de que se renueva, y si tenia la renovacion encendida puede apagarla.
+  - Maximo 10 checkouts y 5 solicitudes de Nequi por hora y restaurante. No se elimina una cuenta con un pago abierto hace menos de una hora.
+  - recurrent va solo con tarjeta. Quien cancela conserva todo el dia E. Un correo que Resend rechaza no cuenta como enviado.
+- **Hecho, correo antes de vencer**: una vez por periodo, desde 5 dias antes, con y sin renovacion (tabla avisos_plan).
+- **Hecho, cuenta y menu**:
+  - Un nombre repetido ya no bloquea el registro: el enlace lleva -2, -3 o un sufijo. Una cuenta sin restaurante llega a /completa-perfil desde el panel.
+  - Tocar cualquier parte de la tarjeta de un plato abre su detalle, y los platos con variantes tienen boton +.
+  - Combo, promo, plato del dia y ganador no dicen "Guardado" si fallo, y el destacado anterior no se pierde.
+  - Un error al leer el horario ya no parece "sin horario".
+  - Guardar horarios en /config actualiza lo que hay, crea lo que falta y quita lo repetido de ultimo. Dice "Guardado" solo si lo comprobo; si falla conserva lo escrito.
+  - /dashboard manda a /completa-perfil solo con una lectura terminada y sin error que dijo que no hay restaurante. /completa-perfil manda a /dashboard a quien ya tiene uno.
+- **Pendiente**:
+  - Horarios abiertos en dos pestanas: gana la ultima que guarda y pisa los dias que cambio la otra.
+  - Si alguien cancela con un cobro en curso y despues se aprueba, no se aplica: llega una alerta para devolver el dinero.
+
 ### CIERRE 8b-3 - Pulido antes de los pilotos - EN CURSO
 - **Estado**: 2026-12-30. Codigo listo, sin commit ni deploy. Va en el MISMO commit que 8b y 8b-2 y no trae migraciones. Smoke manual pasado (gracia, limite, reordenar, pedido abierto, traduccion simulada, volver a Pro); los tres arreglos que salieron de el estan abajo.
 - **Hecho**:

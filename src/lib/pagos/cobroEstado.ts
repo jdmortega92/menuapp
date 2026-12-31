@@ -13,7 +13,7 @@
 //             dueno: va en la alerta al admin de esa corrida.
 
 import { esIdTransaccionValido } from './transaccion'
-import { cobroIntentadoParaPeriodo } from '@/lib/suscripciones'
+import { cobroSinResolver, type CobroDePeriodo } from '@/lib/suscripciones'
 import { CONTACTO_EMAIL } from '@/lib/contacto'
 import type { ResultadoWompi, TransaccionWompi } from '@/lib/wompiApi'
 
@@ -51,7 +51,7 @@ export const FILTRO_ORIGEN_APROBADO = 'ultimo_cobro_estado.is.null,ultimo_cobro_
 // (INICIADO) o en duda (REVISION) puede cobrar dos veces: las referencias son
 // distintas, asi que ni el latch ni el 422 de Wompi lo frenan. El checkout se
 // niega en esos dos estados SOLO para el periodo vigente (ultimo_cobro_periodo
-// == plan_expira): un APROBADO ya movio plan_expira, y un FALLIDO es justo el
+// == plan_expira) y hasta E+7 (CIERRE 9): un APROBADO ya movio plan_expira, y un FALLIDO es justo el
 // caso en que el dueno tiene que poder pagar a mano.
 
 export type CobroEnVuelo = 'INICIADO' | 'REVISION'
@@ -61,19 +61,14 @@ export const MENSAJE_COBRO_EN_VUELO: Record<CobroEnVuelo, string> = {
   REVISION: `Estamos revisando el último cobro automático de tu plan. Escríbenos a ${CONTACTO_EMAIL} y lo resolvemos.`,
 }
 
-/** El estado que bloquea el pago manual, o null si se puede pagar. REVISION
- *  gana sobre INICIADO si hubiera dos filas (la duda pesa mas). */
+/** El estado que bloquea el pago manual, o null si se puede pagar. Es la misma
+ *  regla que sostiene el plan (cobroSinResolver): pasado E+7 deja de bloquear. */
 export function cobroEnVuelo(
-  fuentes: { ultimo_cobro_estado?: string | null; ultimo_cobro_periodo?: string | null }[],
-  planExpira: string | null | undefined
+  fuentes: readonly CobroDePeriodo[],
+  planExpira: string | null | undefined,
+  hoy: string
 ): CobroEnVuelo | null {
-  let hallado: CobroEnVuelo | null = null
-  for (const f of fuentes) {
-    if (!cobroIntentadoParaPeriodo(f.ultimo_cobro_periodo, planExpira)) continue
-    if (f.ultimo_cobro_estado === 'REVISION') return 'REVISION'
-    if (f.ultimo_cobro_estado === 'INICIADO') hallado = 'INICIADO'
-  }
-  return hallado
+  return cobroSinResolver(fuentes, planExpira, hoy)
 }
 
 export function motivoCorto(motivo: string): string {
@@ -83,8 +78,10 @@ export function motivoCorto(motivo: string): string {
 /** Que paso con el POST /v1/transactions, en los terminos que el cron necesita.
  *  - iniciado: 201 con un id de transaccion valido (NO es "cobrado").
  *  - sin_tx_id: 201 sin un id usable. Hubo transaccion y no podemos seguirla.
- *  - rechazado: 4xx. Wompi dijo que no; no hay cobro. Incluye el 422 por
- *    referencia repetida (la proteccion anti-doble-cobro).
+ *  - rechazado: 4xx. Wompi dijo que no; no hay cobro.
+ *  - referencia_repetida: el 422 por referencia ya usada (la proteccion
+ *    anti-doble-cobro). NO es un rechazo: significa que YA hubo una transaccion
+ *    con esa referencia, y puede estar aprobada. Nunca "no se te cobro nada".
  *  - desconocido: red caida o sin respuesta a tiempo (status 0), 408, excepcion
  *    o >= 500. El cobro PUDO haber entrado: jamas se le dice al dueno que no se
  *    le cobro. */
@@ -92,9 +89,11 @@ export type ResultadoPost =
   | { tipo: 'iniciado'; txId: string; estadoWompi: string }
   | { tipo: 'sin_tx_id' }
   | { tipo: 'rechazado'; motivo: string }
+  | { tipo: 'referencia_repetida' }
   | { tipo: 'desconocido'; motivo: string }
 
 export const MOTIVO_DESCONOCIDO = 'resultado desconocido'
+export const MOTIVO_REFERENCIA_REPETIDA = 'referencia repetida en Wompi'
 export const MOTIVO_SIN_TX_ID = 'sin tx id en la respuesta'
 
 /** `excepcion` = el POST lanzo (no deberia: pedir() no lanza). */
@@ -104,6 +103,7 @@ export function clasificarPost(
   if ('excepcion' in r) return { tipo: 'desconocido', motivo: MOTIVO_DESCONOCIDO }
   if (!r.ok) {
     if (r.status === 0 || r.status === 408 || r.status >= 500) return { tipo: 'desconocido', motivo: MOTIVO_DESCONOCIDO }
+    if (r.referenciaRepetida) return { tipo: 'referencia_repetida' }
     return { tipo: 'rechazado', motivo: motivoCorto(`transactions ${r.status} ${r.mensaje}`) }
   }
   const txId = r.datos?.id

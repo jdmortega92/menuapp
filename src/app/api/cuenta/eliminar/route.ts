@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase-server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { completarBorrado } from '@/lib/cuenta/completarBorrado'
 import { CONTACTO_EMAIL } from '@/lib/contacto'
+import { EDAD_MINIMA_INTENTO_MS } from '@/lib/pagos/intentos'
 
 // CIERRE 8 — ELIMINAR LA CUENTA. Reemplaza el borrado desde el navegador, que
 // ignoraba todos los errores y dejaba fotos y usuario.
@@ -22,6 +23,7 @@ export const maxDuration = 60
 const ETQ = 'cuenta/eliminar'
 const MSG_INICIADO = 'Hay un cobro de tu plan en proceso. Espera a que se confirme e intenta de nuevo mañana.'
 const MSG_REVISION = `Estamos revisando el último cobro de tu plan. Escríbenos a ${CONTACTO_EMAIL} y lo resolvemos antes de eliminar tu cuenta.`
+const MSG_PAGO_ABIERTO = 'Abriste un pago hace menos de una hora. Espera una hora e intenta de nuevo, para no perder el registro si alcanzaste a pagar.'
 const MSG_SIN_TERMINAR = 'No pudimos terminar de eliminar tu cuenta. Intenta de nuevo.'
 
 const sinTerminar = () => NextResponse.json({ error: MSG_SIN_TERMINAR }, { status: 500 })
@@ -57,6 +59,21 @@ export async function POST(request: Request) {
 
   // Sin restaurante, o con otro distinto: es un reintento, solo falta terminar.
   if (rest && rest.id === restauranteId) {
+    // Un pago manual recien abierto (CIERRE 9): puede estar pagandolo en otra
+    // pestana, y al borrar la cuenta se iria el unico registro de ese pago.
+    const { data: abiertos, error: errIntentos } = await admin
+      .from('intentos_pago')
+      .select('id')
+      .eq('restaurante_id', rest.id)
+      .eq('estado', 'ABIERTO')
+      .gt('creado_en', new Date(Date.now() - EDAD_MINIMA_INTENTO_MS).toISOString())
+      .limit(1)
+    if (errIntentos) {
+      console.error(`[${ETQ}] lectura de intentos fallo restaurante=${rest.id}:`, errIntentos.message)
+      return sinTerminar()
+    }
+    if (abiertos && abiertos.length > 0) return NextResponse.json({ error: MSG_PAGO_ABIERTO }, { status: 409 })
+
     const { data: resultado, error } = await admin.rpc('eliminar_restaurante_con_archivo', {
       p_usuario_id: user.id,
       p_email: user.email,

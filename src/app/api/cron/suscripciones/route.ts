@@ -5,10 +5,13 @@ import { fechaColombia } from '@/lib/fechas'
 import { finDeGracia } from '@/lib/limiteGratis'
 import {
   cambioProgramadoVencido,
+  cobroIntentadoParaPeriodo,
+  cobroSinResolver,
   debeExpirar,
   debeCobrarse,
   esBajadaDePlan,
   fechaCalendario,
+  restarDias,
   DIAS_ANTES_DE_COBRAR,
   type FuenteCobrable,
 } from '@/lib/suscripciones'
@@ -16,12 +19,21 @@ import { notificarPlanVencido, notificarCambioAplicado } from '@/lib/email/notif
 import { enviarAlertaRevision } from '@/lib/email/alertaAdmin'
 import { centavosDe, type Periodo } from '@/lib/planes'
 import { construirReferenciaAutomatica, firmaIntegridad } from '@/lib/wompi'
-import { cobrarConFuente, credencialesListas } from '@/lib/wompiApi'
+import { buscarTransaccionesPorReferencia, cobrarConFuente, credencialesListas } from '@/lib/wompiApi'
 import { entornoParaCobrarActual } from '@/lib/wompiEntorno'
 import { registrarConsentimiento } from '@/lib/consentimientos'
-import { alcanzaParaCobrar } from '@/lib/pagos/presupuestoCron'
-import { cobroAutomaticoHabilitado } from '@/lib/frenoCobro'
-import { clasificarPost, MOTIVO_SIN_TX_ID } from '@/lib/pagos/cobroEstado'
+import { alcanzaParaCobrar, LIMITE_AVISOS_MS } from '@/lib/pagos/presupuestoCron'
+import {
+  barrerIntentos,
+  bloqueoPorIntentos,
+  type IntentoVigente,
+  type ResumenIntentos,
+} from '@/lib/pagos/barridoIntentos'
+import { EDAD_MINIMA_INTENTO_MS } from '@/lib/pagos/intentos'
+import { revisarNequiPendientes, type ResumenNequi } from '@/lib/pagos/enrolarNequi'
+import { enviarAvisosPlan } from '@/lib/pagos/enviarAvisosPlan'
+import { cobroAutomaticoHabilitado, cobroHabilitadoParaAlguien } from '@/lib/frenoCobro'
+import { clasificarPost, MOTIVO_REFERENCIA_REPETIDA, MOTIVO_SIN_TX_ID } from '@/lib/pagos/cobroEstado'
 import { fallarCobroAutomatico } from '@/lib/pagos/cobroFallido'
 import { conciliarCobros, type ResumenConciliacion } from '@/lib/pagos/conciliarCobros'
 import type { FilaRevision } from '@/lib/pagos/conciliacion'
@@ -37,7 +49,7 @@ import type { Plan } from '@/types'
 // este puesto, se revisan los cobros INICIADO de hace mas de una hora con un GET
 // a Wompi (lib/pagos/conciliarCobros). Solo lee y cierra: jamas cobra.
 //
-// Tres barridos, todos RECONCILIADORES (<= y <, nunca "== hoy"): Vercel no
+// Tres barridos, todos RECONCILIADORES (<, nunca "== ayer"): Vercel no
 // reintenta una corrida fallida y la entrega es best-effort (puede saltarse o
 // duplicar una ejecucion), asi que cada pasada tiene que arreglar TODO lo
 // pendiente y ser idempotente. Correr dos veces el mismo dia no cambia nada:
@@ -47,7 +59,7 @@ import type { Plan } from '@/types'
 // │ A cambios agendados -> B expirar -> C COBRAR. NO SE REORDENA.            │
 // │                                                                          │
 // │ C VA DE ULTIMO PORQUE:                                                   │
-// │  - despues de A: una cancelacion que vence hoy YA bajo el plan cuando C   │
+// │  - despues de A: una cancelacion ya vencida YA bajo el plan cuando C      │
 // │    mira la fila, asi que a quien cancelo no se le cobra. Cobrar antes de  │
 // │    A le cobraria a alguien un plan que ya cancelo — el unico bug de esta  │
 // │    familia que se mide en pesos (riesgo #4 de F4.c-1).                    │
@@ -98,7 +110,34 @@ interface Resumen {
   borradosTerminados: number
   /** Filas vencidas del archivo de cuentas que se borraron (CIERRE 8). */
   archivoPurgado: number
+  /** Planes ya vencidos que se sostienen por un cobro sin resolver (CIERRE 9). */
+  enEspera: number
+  avisosEnviados: number
+  /** null = el barrido no corrio (lanzo). */
+  intentos: ResumenIntentos | null
+  nequi: ResumenNequi | null
   conciliacion: ResumenConciliacion | null
+}
+
+/** Un cobro INICIADO o en REVISION, para la espera del barrido B. */
+interface CobroAbierto {
+  id: string
+  ultimo_cobro_estado: string | null
+  ultimo_cobro_periodo: string | null
+  ultimo_cobro_referencia: string | null
+  ultimo_cobro_tx_id: string | null
+}
+
+/** Una fila de fuentes_pago tal como la lee el barrido C. */
+interface FuenteLeida extends FuenteCobrable {
+  id: string
+  restaurante_id: string
+  tipo: string | null
+  ultimo_cobro_estado: string | null
+  ultimo_cobro_error: string | null
+  ultimo_cobro_en: string | null
+  ultimo_cobro_referencia: string | null
+  ultimo_cobro_tx_id: string | null
 }
 
 export async function GET(request: Request) {
@@ -147,6 +186,10 @@ export async function GET(request: Request) {
     correosFallidos: 0,
     borradosTerminados: 0,
     archivoPurgado: 0,
+    enEspera: 0,
+    avisosEnviados: 0,
+    intentos: null,
+    nequi: null,
     conciliacion: null,
   }
   // Filas que entraron a REVISION en ESTA corrida (conciliacion y barrido C):
@@ -196,6 +239,26 @@ export async function GET(request: Request) {
     resumen.fallidos++
   }
 
+  // ── Pagos manuales sin cerrar y Nequi sin confirmar (CIERRE 9) ──
+  // Antes de los vencimientos: un pago que se perdio se aplica ANTES de que el
+  // plan se baje. sinPagoVivo queda vacio si el barrido falla, y entonces nadie
+  // con un intento abierto se cobra hoy (bloqueoPorIntentos).
+  let sinPagoVivo: ReadonlySet<string> = new Set<string>()
+  try {
+    const r = await barrerIntentos(admin)
+    resumen.intentos = r.resumen
+    sinPagoVivo = r.sinPagoVivo
+  } catch {
+    console.error('[cron/suscripciones] el barrido de pagos manuales lanzo; se sigue con los barridos')
+    resumen.fallidos++
+  }
+  try {
+    resumen.nequi = await revisarNequiPendientes(admin)
+  } catch {
+    console.error('[cron/suscripciones] la revision de Nequi lanzo; se sigue con los barridos')
+    resumen.fallidos++
+  }
+
   // ── Barrido A: aplicar cambios agendados (F4.b-1) ── PRIMERO SIEMPRE ──
   // El filtro SQL acota; la decision final la toma la regla pura (misma
   // convencion de fechas que el resto del repo, sin depender del casteo de
@@ -204,7 +267,7 @@ export async function GET(request: Request) {
   // VA PRIMERO POR DOS RAZONES, y hoy pesa mas la segunda:
   //  1. (F4.b-2) una fila que hoy bajo a gratis ya no califica para B, asi que
   //     nadie recibe dos correos por el mismo evento.
-  //  2. (F4.c-5) una CANCELACION que vence hoy tiene que estar aplicada ANTES
+  //  2. (F4.c-5) una CANCELACION que ya vencio tiene que estar aplicada ANTES
   //     de que el barrido C mire la fila. Cobrarle a alguien el plan que
   //     cancelo es el peor bug de este archivo, y se evita aqui.
   // Aislado (C-9): un throw aqui no se lleva los barridos siguientes.
@@ -213,7 +276,7 @@ export async function GET(request: Request) {
       .from('restaurantes')
       .select('id, plan, plan_programado, fecha_cambio_programado, usuario_id, cobro_automatico, fue_pago, plan_expira')
       .not('plan_programado', 'is', null)
-      .lte('fecha_cambio_programado', hoy)
+      .lt('fecha_cambio_programado', hoy)
 
     if (errProgramados) {
       // No aborta la corrida: el barrido B es independiente y puede salvarse.
@@ -358,10 +421,35 @@ export async function GET(request: Request) {
       resumen.fallidos++
     }
 
-    for (const fila of vencidos ?? []) {
+    // COBROS SIN RESOLVER (CIERRE 9): con el cobro de ESE periodo INICIADO o en
+    // REVISION el plan se sostiene hasta E+7 (cobroSinResolver). Todas las filas
+    // del restaurante, tambien las VOIDED. Si no se puede leer NO se baja a
+    // nadie hoy: quitarle el plan a quien quiza ya pago es peor que un dia de mas.
+    const cobros = await leerCobrosAbiertos((vencidos ?? []).map((f) => f.id as string))
+    if (!cobros) resumen.fallidos++
+
+    for (const fila of cobros ? (vencidos ?? []) : []) {
       try {
         if (!debeExpirar(fila.plan as string, fila.plan_expira as string, hoy)) continue
         const planAnterior = fila.plan as string
+        const cobrosFila = cobros?.get(fila.id as string) ?? []
+        const enEspera = cobroSinResolver(cobrosFila, fila.plan_expira as string, hoy)
+        if (enEspera) {
+          resumen.enEspera++
+          console.info(`[cron/suscripciones] plan vencido en espera de un cobro ${enEspera} restaurante=${fila.id}`)
+          continue
+        }
+        // Pago abierto en la ultima hora del dia E: el barrido de intentos todavia no
+        // lo mira. Un dia de espera, y SOLO la noche siguiente a E: si no, abrir un
+        // checkout cada noche sostendria el plan gratis para siempre.
+        if (
+          fechaCalendario(fila.plan_expira as string) === restarDias(hoy, 1) &&
+          (await hayIntentoReciente(fila.id as string))
+        ) {
+          resumen.enEspera++
+          console.info(`[cron/suscripciones] plan vencido con un pago manual reciente, espera un dia restaurante=${fila.id}`)
+          continue
+        }
 
         // plan_expira NO se limpia: queda como registro historico de hasta cuando
         // estuvo pago (lo lee /suscripcion para decir "Tu plan venció el ...").
@@ -390,6 +478,7 @@ export async function GET(request: Request) {
           continue
         }
         resumen.expirados++
+        await alertarCobroVencido(fila.id as string, fila.plan_expira as string, cobrosFila)
         if (fila.cobro_automatico === true) {
           await registrarRevocado(fila.id as string, 'plan_vencido')
           console.info(`[cron/suscripciones] cobro automatico apagado al vencer el plan restaurante=${fila.id}`)
@@ -419,6 +508,105 @@ export async function GET(request: Request) {
     resumen.fallidos++
   }
 
+  function haceUnaHoraIso(): string {
+    return new Date(Date.now() - EDAD_MINIMA_INTENTO_MS).toISOString()
+  }
+
+  /** Abrio un pago manual hace menos de una hora. Si no se puede leer, true: solo
+   *  cuesta un dia. */
+  async function hayIntentoReciente(restauranteId: string): Promise<boolean> {
+    const { data, error } = await admin
+      .from('intentos_pago')
+      .select('id')
+      .eq('restaurante_id', restauranteId)
+      .gt('creado_en', haceUnaHoraIso())
+      .limit(1)
+    if (error) {
+      console.error(`[cron/suscripciones] lectura de pagos recientes fallo restaurante=${restauranteId}:`, error.message)
+      return true
+    }
+    return (data ?? []).length > 0
+  }
+
+  /** Lo que SIGUE en REVISION se recuerda cada dia hasta que alguien lo resuelva: un
+   *  correo que no salio, o una corrida que murio antes de mandarlo, no puede dejar
+   *  plata cobrada sin que nadie lo sepa. */
+  async function agregarSinResolver() {
+    const { data, error } = await admin
+      .from('fuentes_pago')
+      .select('id, restaurante_id, ultimo_cobro_error, ultimo_cobro_referencia, ultimo_cobro_tx_id')
+      .eq('ultimo_cobro_estado', 'REVISION')
+      .order('ultimo_cobro_en', { ascending: false })
+      .limit(100)
+    if (error) {
+      console.error('[cron/suscripciones] lectura de cobros en REVISION fallo:', error.message)
+      resumen.fallidos++
+      return
+    }
+    const yaEstan = new Set(alertas.map((f) => f.fuenteId))
+    for (const f of data ?? []) {
+      if (yaEstan.has(f.id as string)) continue
+      alertas.push({
+        restauranteId: f.restaurante_id as string,
+        fuenteId: f.id as string,
+        motivo: `sigue sin resolver (${f.ultimo_cobro_error ?? '-'})`,
+        referencia: f.ultimo_cobro_referencia as string | null,
+        txId: f.ultimo_cobro_tx_id as string | null,
+      })
+    }
+  }
+
+  /** Cobros INICIADO o en REVISION de esos restaurantes. null = no se pudo leer. */
+  async function leerCobrosAbiertos(ids: string[]): Promise<Map<string, CobroAbierto[]> | null> {
+    const porRestaurante = new Map<string, CobroAbierto[]>()
+    // De a 100: los ids viajan en la URL.
+    for (let i = 0; i < ids.length; i += 100) {
+      const grupo = ids.slice(i, i + 100)
+      const leer = () =>
+        admin
+          .from('fuentes_pago')
+          .select('id, restaurante_id, ultimo_cobro_estado, ultimo_cobro_periodo, ultimo_cobro_referencia, ultimo_cobro_tx_id')
+          .in('restaurante_id', grupo)
+          .in('ultimo_cobro_estado', ['INICIADO', 'REVISION'])
+      let r = await leer()
+      if (r.error) r = await leer()
+      if (r.error) {
+        console.error('[cron/suscripciones] lectura de cobros sin resolver fallo; hoy no se vence ningun plan:', r.error.message)
+        return null
+      }
+      for (const c of (r.data ?? []) as (CobroAbierto & { restaurante_id: string })[]) {
+        porRestaurante.set(c.restaurante_id, [...(porRestaurante.get(c.restaurante_id) ?? []), c])
+      }
+    }
+    return porRestaurante
+  }
+
+  /** El plan vencio con un cobro que nadie resolvio en 7 dias: el admin tiene que
+   *  saberlo hoy. Un INICIADO pasa a REVISION, que es lo que resuelve el SQL. */
+  async function alertarCobroVencido(restauranteId: string, planExpira: string, cobros: CobroAbierto[]) {
+    for (const c of cobros) {
+      if (!cobroIntentadoParaPeriodo(c.ultimo_cobro_periodo, planExpira)) continue
+      const motivo = 'sin resolver en 7 dias, el plan vencio'
+      if (c.ultimo_cobro_estado === 'INICIADO') {
+        await fallarCobroAutomatico(admin, {
+          fuenteId: c.id,
+          restauranteId,
+          periodoFacturado: c.ultimo_cobro_periodo as string,
+          destino: 'REVISION',
+          motivo,
+          etiqueta: 'cron/suscripciones',
+        })
+      }
+      alertas.push({
+        restauranteId,
+        fuenteId: c.id,
+        motivo,
+        referencia: c.ultimo_cobro_referencia,
+        txId: c.ultimo_cobro_tx_id,
+      })
+    }
+  }
+
   // ── Barrido C: INICIAR el cobro automatico (F4.c-5) ── TERCERO, SIEMPRE ──
   // Ver el bloque de ORDEN al tope del archivo antes de mover esto de sitio.
   //
@@ -434,13 +622,14 @@ export async function GET(request: Request) {
   // fallar fila por fila (y ensuciar el latch de todo el mundo con un error de
   // configuracion nuestro).
   //
-  // FRENO DE EMERGENCIA (CIERRE 4): con NEXT_PUBLIC_COBRO_AUTOMATICO distinto
-  // de 'true' el barrido C no corre EN ABSOLUTO: ni reclamo de latch ni llamada
-  // a Wompi. Las filas con cobro_automatico=true simplemente no se cobran.
+  // FRENO DE EMERGENCIA (CIERRE 4): sin un valor valido en
+  // NEXT_PUBLIC_COBRO_AUTOMATICO (lib/frenoCobro) el barrido C no corre EN
+  // ABSOLUTO: ni reclamo de latch ni llamada a Wompi. Con el UUID de un
+  // restaurante solo se mira ese (el filtro esta en barridoCobros).
   // Los barridos A y B ya corrieron arriba, como siempre.
-  const cobroHabilitado = cobroAutomaticoHabilitado()
+  const cobroHabilitado = cobroHabilitadoParaAlguien()
   if (!cobroHabilitado) {
-    console.info('[cron/suscripciones] cobro automatico DESHABILITADO (NEXT_PUBLIC_COBRO_AUTOMATICO != true): barrido de cobros omitido')
+    console.info('[cron/suscripciones] cobro automatico DESHABILITADO (NEXT_PUBLIC_COBRO_AUTOMATICO): barrido de cobros omitido')
   } else if (credencialesListas('cron/suscripciones', ['privada'])) {
     const secretoIntegridad = (process.env.WOMPI_INTEGRITY_SECRET ?? '').trim()
     if (!secretoIntegridad) {
@@ -486,14 +675,17 @@ export async function GET(request: Request) {
         .lte('plan_expira', limite)
     let lecturaCandidatos = await leerCandidatos()
     if (lecturaCandidatos.error) lecturaCandidatos = await leerCandidatos()
-    const { data: candidatos, error: errCandidatos } = lecturaCandidatos
+    const { data: leidos, error: errCandidatos } = lecturaCandidatos
 
     if (errCandidatos) {
       console.error('[cron/suscripciones] lectura de candidatos a cobro fallo:', errCandidatos.message)
       resumen.fallidos++
       return
     }
-    if (!candidatos || candidatos.length === 0) return
+    // El freno, restaurante por restaurante (CIERRE 9): de aqui en adelante solo
+    // existen los habilitados.
+    const candidatos = (leidos ?? []).filter((f) => cobroAutomaticoHabilitado(f.id as string))
+    if (candidatos.length === 0) return
 
     // Las fuentes se leen en UNA consulta aparte, no con un embed de PostgREST:
     // el embed depende de que se detecte la relacion por FK y de como se nombre,
@@ -503,10 +695,10 @@ export async function GET(request: Request) {
     const leerFuentes = () =>
       admin
         .from('fuentes_pago')
-        .select('id, restaurante_id, estado, predeterminada, wompi_payment_source_id, ultimo_cobro_periodo')
+        .select(
+          'id, restaurante_id, tipo, estado, predeterminada, wompi_payment_source_id, ultimo_cobro_periodo, ultimo_cobro_estado, ultimo_cobro_error, ultimo_cobro_en, ultimo_cobro_referencia, ultimo_cobro_tx_id'
+        )
         .in('restaurante_id', ids)
-        .eq('estado', 'AVAILABLE')
-        .eq('predeterminada', true)
     let lecturaFuentes = await leerFuentes()
     if (lecturaFuentes.error) lecturaFuentes = await leerFuentes()
     const { data: fuentes, error: errFuentes } = lecturaFuentes
@@ -517,20 +709,22 @@ export async function GET(request: Request) {
       return
     }
 
-    const porRestaurante = new Map<string, (FuenteCobrable & { id: string })>()
-    for (const f of fuentes ?? []) {
+    // EL RECLAMO ES DEL RESTAURANTE, NO DE LA FILA (CIERRE 9). Se leen TODAS sus
+    // filas, tambien las VOIDED: quien quita su Nequi y lo vuelve a guardar
+    // estrena una fila sin reclamo, y sin esto se le cobraria otra vez el mismo
+    // periodo. Los periodos ya reclamados se juntan de todas las filas.
+    const porRestaurante = new Map<string, FuenteLeida>()
+    const periodosReclamados = new Map<string, string[]>()
+    for (const f of (fuentes ?? []) as FuenteLeida[]) {
+      const rid = f.restaurante_id
+      if (f.ultimo_cobro_periodo) {
+        periodosReclamados.set(rid, [...(periodosReclamados.get(rid) ?? []), f.ultimo_cobro_periodo])
+      }
       // El indice unico parcial garantiza UNA predeterminada por restaurante,
       // asi que aqui nunca hay que elegir; si algun dia hubiera dos, quedarse
       // con la primera es preferible a cobrar dos veces.
-      const rid = f.restaurante_id as string
-      if (!porRestaurante.has(rid)) {
-        porRestaurante.set(rid, {
-          id: f.id as string,
-          estado: f.estado as string,
-          predeterminada: f.predeterminada as boolean,
-          wompi_payment_source_id: f.wompi_payment_source_id as number | null,
-          ultimo_cobro_periodo: f.ultimo_cobro_periodo as string | null,
-        })
+      if (f.estado === 'AVAILABLE' && f.predeterminada === true && !porRestaurante.has(rid)) {
+        porRestaurante.set(rid, f)
       }
     }
 
@@ -551,13 +745,71 @@ export async function GET(request: Request) {
       }
     }
 
+    /** true si hoy hay que dejar quieto a este restaurante. Si no se puede leer,
+     *  tambien: sin saber no se cobra. */
+    async function hayPagoManual(restauranteId: string): Promise<boolean> {
+      const { data, error } = await admin
+        .from('intentos_pago')
+        .select('id, estado, creado_en')
+        .eq('restaurante_id', restauranteId)
+        // Los abiertos cuentan sin importar la edad: uno que nadie pudo comprobar
+        // pudo haberse pagado, tenga los dias que tenga.
+        .or(`estado.eq.ABIERTO,creado_en.gte."${haceUnaHoraIso()}"`)
+      if (error) {
+        console.error(`[cron/suscripciones] lectura de pagos manuales fallo restaurante=${restauranteId}:`, error.message)
+        return true
+      }
+      const bloqueo = bloqueoPorIntentos((data ?? []) as IntentoVigente[], sinPagoVivo, Date.now())
+      if (bloqueo) {
+        console.info(`[cron/suscripciones] hay un pago manual ${bloqueo}, hoy no se cobra restaurante=${restauranteId}`)
+      }
+      return bloqueo !== null
+    }
+
+    /** Los candidatos se leyeron al empezar y cada cobro puede tardar: mientras
+     *  tanto pudo entrar un pago, una cancelacion o el apagado de la renovacion.
+     *  Si no se puede leer, false: sin saber no se cobra. */
+    async function sigueIgual(
+      fila: NonNullable<typeof candidatos>[number],
+      fuente: FuenteLeida | null
+    ): Promise<boolean> {
+      const { data: actual, error } = await admin
+        .from('restaurantes')
+        .select('plan, periodo_plan, plan_expira, cobro_automatico, plan_programado')
+        .eq('id', fila.id)
+        .maybeSingle()
+      if (error || !actual) {
+        console.error(`[cron/suscripciones] relectura antes de cobrar fallo restaurante=${fila.id}:`, error?.message)
+        return false
+      }
+      const igual =
+        actual.plan === fila.plan &&
+        actual.periodo_plan === fila.periodo_plan &&
+        fechaCalendario(actual.plan_expira as string | null) === fechaCalendario(fila.plan_expira as string) &&
+        debeCobrarse({ ...actual, fuente }, hoy)
+      if (!igual) console.info(`[cron/suscripciones] el restaurante cambio, no se cobra restaurante=${fila.id}`)
+      return igual
+    }
+
     async function cobrarFila(
       fila: NonNullable<typeof candidatos>[number],
-      fuente: (FuenteCobrable & { id: string }) | null
+      fuente: FuenteLeida | null
     ) {
       const restauranteId = fila.id as string
 
       if (!debeCobrarse({ ...fila, fuente }, hoy)) return
+      const reclamos = periodosReclamados.get(restauranteId) ?? []
+      if (reclamos.some((r) => cobroIntentadoParaPeriodo(r, fila.plan_expira as string))) {
+        console.info(`[cron/suscripciones] periodo ya reclamado en otra fila restaurante=${restauranteId}`)
+        return
+      }
+
+      // PAGO MANUAL EN CURSO (CIERRE 9): hoy no se cobra; manana se vuelve a mirar,
+      // hasta el dia E.
+      if (await hayPagoManual(restauranteId)) {
+        resumen.cobrosAplazados++
+        return
+      }
 
       // TIEMPO (CIERRE 6b), ANTES del reclamo: un cobro que no cabe entero no se
       // empieza. Sin reclamo, la corrida de manana lo toma normal.
@@ -626,6 +878,37 @@ export async function GET(request: Request) {
         return
       }
 
+      // OTRA VEZ, ya con el reclamo puesto: el checkout anota su intento y DESPUES
+      // mira el reclamo; aqui es al reves. Si corren a la vez, al menos uno ve al
+      // otro. Se suelta el reclamo (nada salio hacia Wompi) para que manana se
+      // pueda cobrar; si soltarlo falla, la conciliacion lo pasa a REVISION.
+      // El restaurante se relee DESPUES de los intentos: un pago que se aplica entre
+      // las dos lecturas ya movio plan_expira.
+      if ((await hayPagoManual(restauranteId)) || !(await sigueIgual(fila, fuente))) {
+        resumen.cobrosAplazados++
+        const { error: errSoltar } = await admin
+          .from('fuentes_pago')
+          .update({
+            ultimo_cobro_periodo: fuente!.ultimo_cobro_periodo ?? null,
+            ultimo_cobro_estado: fuente!.ultimo_cobro_estado ?? null,
+            ultimo_cobro_error: fuente!.ultimo_cobro_error ?? null,
+            ultimo_cobro_en: fuente!.ultimo_cobro_en ?? null,
+            ultimo_cobro_referencia: fuente!.ultimo_cobro_referencia ?? null,
+            ultimo_cobro_tx_id: fuente!.ultimo_cobro_tx_id ?? null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', fuenteId)
+          .eq('ultimo_cobro_periodo', periodoFacturado)
+          .eq('ultimo_cobro_estado', 'INICIADO')
+          .eq('ultimo_cobro_referencia', reference)
+          .is('ultimo_cobro_tx_id', null)
+        if (errSoltar) {
+          console.error(`[cron/suscripciones] soltar el reclamo fallo restaurante=${restauranteId}:`, errSoltar.message)
+          resumen.fallidos++
+        }
+        return
+      }
+
       // Destinatario y customer_email SIEMPRE desde NUESTROS datos. Wompi exige
       // customer_email en la transaccion; ese valor sale de auth.users, nunca de
       // un payload (misma regla de identidad que el webhook y /api/emails).
@@ -664,7 +947,29 @@ export async function GET(request: Request) {
           motivo,
           etiqueta: 'cron/suscripciones',
         })
-        if (r.marca === 'marcado') alertas.push({ restauranteId, motivo, referencia: reference, txId: null })
+        if (r.marca === 'marcado') alertas.push({ restauranteId, fuenteId, motivo, referencia: reference, txId: null })
+      }
+
+      // 422 por referencia repetida (CIERRE 9): YA hubo una transaccion de este
+      // periodo y puede estar aprobada. Si Wompi la encuentra se guarda su id y la
+      // conciliacion la cierra (la busqueda no esta documentada: aqui no se decide
+      // nada con ella). Si no, REVISION. Nunca FALLIDO.
+      const seguirReferenciaRepetida = async () => {
+        const b = await buscarTransaccionesPorReferencia(reference, 'cron/suscripciones')
+        const halladas = b.tipo === 'encontradas' ? b.transacciones : []
+        const tx =
+          halladas.find((t) => t.status === 'APPROVED') ?? halladas.find((t) => t.status === 'PENDING') ?? halladas[0]
+        if (!tx?.id) return revisar(MOTIVO_REFERENCIA_REPETIDA)
+        const { data: guardada, error } = await admin
+          .from('fuentes_pago')
+          .update({ ultimo_cobro_tx_id: tx.id, updated_at: new Date().toISOString() })
+          .eq('id', fuenteId)
+          .eq('ultimo_cobro_periodo', periodoFacturado)
+          .eq('ultimo_cobro_referencia', reference)
+          .is('ultimo_cobro_tx_id', null)
+          .select('id')
+        if (error || !guardada || guardada.length === 0) return revisar(MOTIVO_REFERENCIA_REPETIDA)
+        console.info(`[cron/suscripciones] referencia repetida, se sigue la transaccion tx=${tx.id} restaurante=${restauranteId}`)
       }
 
       if (!email) {
@@ -685,7 +990,14 @@ export async function GET(request: Request) {
       try {
         post = clasificarPost(
           await cobrarConFuente(
-            { amountInCents: montoCentavos, reference, customerEmail: email, paymentSourceId, signature },
+            {
+              amountInCents: montoCentavos,
+              reference,
+              customerEmail: email,
+              paymentSourceId,
+              signature,
+              recurrente: fuente!.tipo === 'CARD',
+            },
             'cron/suscripciones'
           )
         )
@@ -699,11 +1011,12 @@ export async function GET(request: Request) {
           await revisar(post.motivo)
           return
         case 'rechazado':
-          // 4xx. El 422 por referencia repetida cae aqui y es CORRECTO que asi
-          // sea: la proteccion anti-doble-cobro de Wompi hizo su trabajo, no hay
-          // nada que reintentar, y el usuario debe enterarse igual porque su
-          // renovacion no ocurrio en esta corrida.
+          // 4xx: Wompi dijo que no y no hubo cobro. El dueno debe enterarse porque
+          // su renovacion no ocurrio en esta corrida.
           await fallar(post.motivo)
+          return
+        case 'referencia_repetida':
+          await seguirReferenciaRepetida()
           return
         case 'sin_tx_id':
           // 201 sin un id usable: hubo transaccion y no la podemos seguir.
@@ -748,13 +1061,34 @@ export async function GET(request: Request) {
     `[cron/suscripciones] fecha=${resumen.fecha} aplicados=${resumen.aplicados} ` +
       `expirados=${resumen.expirados} cobrosIniciados=${resumen.cobrosIniciados} ` +
       `cobrosFallidos=${resumen.cobrosFallidos} cobrosRevision=${resumen.cobrosRevision} ` +
-      `cobrosAplazados=${resumen.cobrosAplazados} ` +
+      `cobrosAplazados=${resumen.cobrosAplazados} enEspera=${resumen.enEspera} ` +
       `fallidos=${resumen.fallidos} correosFallidos=${resumen.correosFallidos} alertas=${alertas.length}`
   )
 
-  // UN correo por corrida al admin con todo lo que entro a REVISION. Nunca lanza.
+  try {
+    await agregarSinResolver()
+  } catch {
+    console.error('[cron/suscripciones] el recordatorio de REVISION lanzo')
+    resumen.fallidos++
+  }
+  // UN correo por corrida al admin con todo lo que esta en REVISION. Nunca lanza.
   const alerta = await enviarAlertaRevision(alertas, 'cron/suscripciones')
   if (alerta === 'fallo' || alerta === 'sin_destino') resumen.correosFallidos++
+
+  // ── Avisos antes de vencer (CIERRE 9) ──
+  // Despues de los cobros: a quien se le esta cobrando no se le avisa nada.
+  try {
+    const avisos = await enviarAvisosPlan(admin, {
+      hoy,
+      hayTiempo: () => Date.now() - inicioCorrida < LIMITE_AVISOS_MS,
+      emailDelDueno,
+    })
+    resumen.avisosEnviados = avisos.enviados
+    resumen.correosFallidos += avisos.fallidos
+  } catch {
+    console.error('[cron/suscripciones] los avisos de vencimiento lanzaron')
+    resumen.fallidos++
+  }
 
   // ── Cuentas eliminadas (CIERRE 8) ── AL FINAL ──
   // Despues de los cobros y de la alerta: si la corrida se queda sin tiempo aqui,

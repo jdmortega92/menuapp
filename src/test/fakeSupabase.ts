@@ -28,7 +28,7 @@ export function fakeSupabase(
     ops.push(op)
     const resolver = () => Promise.resolve(responder(op) ?? { data: null, error: null })
     const q: Record<string, unknown> = {}
-    for (const f of ['eq', 'neq', 'is', 'not', 'in', 'or', 'lt', 'lte', 'gte', 'order', 'limit']) {
+    for (const f of ['eq', 'neq', 'is', 'not', 'in', 'or', 'lt', 'lte', 'gt', 'gte', 'order', 'limit']) {
       q[f] = (...a: unknown[]) => {
         op.filtros.push(`${f}:${a.map(String).join('|')}`)
         return q
@@ -37,6 +37,7 @@ export function fakeSupabase(
     q.select = () => q
     q.update = (v: Record<string, unknown>) => { op.tipo = 'update'; op.valores = v; return q }
     q.insert = (v: Record<string, unknown>) => { op.tipo = 'insert'; op.valores = v; return q }
+    q.upsert = q.insert
     q.delete = () => { op.tipo = 'delete'; return q }
     q.maybeSingle = resolver
     q.then = (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => resolver().then(ok, ko)

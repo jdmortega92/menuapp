@@ -37,12 +37,17 @@ const COMO_SE_COBRO = { plan: 'basico', periodo_plan: 'mensual', plan_expira: '2
 function fakeAdmin(
   filasIniciado: Record<string, unknown>[],
   restaurante: Record<string, unknown> = COMO_SE_COBRO,
-  facturas: Record<string, string> = {}
+  facturas: Record<string, string> = {},
+  filasRevision: Record<string, unknown>[] = []
 ) {
   const ops: Op[] = []
   const resultado = (op: Op) => {
     if (op.tipo === 'update') return { data: [{ id: 'x' }], error: null }
-    if (op.tabla === 'fuentes_pago') return { data: filasIniciado, error: null }
+    if (op.tabla === 'fuentes_pago') {
+      // CIERRE 9: la conciliacion lee tambien las filas en REVISION.
+      const revision = op.filtros.includes('eq:ultimo_cobro_estado|REVISION')
+      return { data: revision ? filasRevision : filasIniciado, error: null }
+    }
     if (op.tabla === 'restaurantes') return { data: { usuario_id: 'u1', ...restaurante }, error: null }
     if (op.tabla === 'facturas') {
       const numero = op.filtros.find((f) => f.startsWith('eq:numero|'))?.slice('eq:numero|'.length) ?? ''
@@ -62,7 +67,7 @@ function fakeAdmin(
     const b: Record<string, unknown> = {
       select: () => b,
       update: (v: Record<string, unknown>) => { op.tipo = 'update'; op.valores = v; return b },
-      eq: filtro('eq'), lt: filtro('lt'), or: filtro('or'), is: filtro('is'),
+      eq: filtro('eq'), lt: filtro('lt'), or: filtro('or'), is: filtro('is'), not: filtro('not'),
       order: filtro('order'), limit: filtro('limit'),
       maybeSingle: () => Promise.resolve(resultado(op)),
       then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
@@ -156,7 +161,7 @@ describe('conciliarCobros', () => {
     expect(aplicar).toHaveBeenCalledTimes(1)
     expect(aplicar).toHaveBeenCalledWith(expect.objectContaining({ id: '4-4-4', status: 'APPROVED' }), 'conciliacion')
     expect(notificarCobroFallido).toHaveBeenCalledTimes(1)
-    expect(alertas).toEqual([{ restauranteId: REST, motivo: 'sin tx id', referencia: REF, txId: null }])
+    expect(alertas).toEqual([{ restauranteId: REST, fuenteId: 'fuente-c', motivo: 'sin tx id', referencia: REF, txId: null }])
   })
 
   it('cobro automatico Basico y upgrade manual a Pro antes de conciliar: REVISION, nada se aplica', async () => {
@@ -179,7 +184,7 @@ describe('conciliarCobros', () => {
     expect(updates[0].valores).toMatchObject({ ultimo_cobro_estado: 'REVISION', ultimo_cobro_error: 'estado cambio' })
     // facturas solo se LEE (factura primero); nunca se escribe.
     expect(ops.filter((o) => o.tabla === 'facturas').every((o) => o.tipo === 'select')).toBe(true)
-    expect(alertas).toEqual([{ restauranteId: REST, motivo: 'estado cambio', referencia: REF, txId: '4-4-4', monto: '$15.000 COP' }])
+    expect(alertas).toEqual([{ restauranteId: REST, fuenteId: 'fuente-d', motivo: 'estado cambio', referencia: REF, txId: '4-4-4', monto: '$15.000 COP' }])
     expect(notificarCobroFallido).not.toHaveBeenCalled()
     for (const [, init] of fetchMock.mock.calls as [string, RequestInit][]) expect(init.method).toBe('GET')
   })
@@ -228,7 +233,7 @@ describe('conciliarCobros', () => {
     const alertas: FilaRevision[] = []
     const r = await conciliarCobros(admin, alertas, { ahora: AHORA })
     expect(r.revision).toBe(1)
-    expect(alertas).toEqual([{ restauranteId: REST, motivo: 'sin tx id', referencia: REF, txId: null }])
+    expect(alertas).toEqual([{ restauranteId: REST, fuenteId: 'fuente-c', motivo: 'sin tx id', referencia: REF, txId: null }])
   })
 
   it('si la lectura de factura falla: la fila queda INICIADO y cuenta como error', async () => {
@@ -254,6 +259,18 @@ describe('conciliarCobros', () => {
     expect(ops.find((o) => o.tabla === 'facturas')?.filtros).toContain(`eq:numero|${REF}`)
     expect(aplicar).not.toHaveBeenCalled()
     expect(r.aprobadas).toBe(1)
+  })
+
+  it('CIERRE 9: una fila en REVISION con tx id se vuelve a mirar: DECLINED -> FALLIDO, APPROVED vigente -> se aplica', async () => {
+    const { admin, ops } = fakeAdmin([], COMO_SE_COBRO, {}, [fila('b', '2-2-2'), fila('d', '4-4-4'), fila('a', '1-1-1')])
+    const aplicar = vi.fn(async () => ({ tipo: 'aplicado' as const, plan: 'basico' as const, periodo: 'mensual' as const, planAnterior: 'basico', planExpira: '2026-11-30' }))
+    const alertas: FilaRevision[] = []
+    const r = await conciliarCobros(admin, alertas, { aplicar, ahora: AHORA })
+    expect(r).toMatchObject({ revisadas: 3, fallidas: 1, aprobadas: 1, pendientes: 1, revision: 0 })
+    expect(aplicar).toHaveBeenCalledTimes(1)
+    expect(alertas).toHaveLength(0)
+    const lectura = ops.filter((o) => o.tabla === 'fuentes_pago' && o.tipo === 'select')[1]
+    expect(lectura.filtros).toEqual(expect.arrayContaining(['eq:ultimo_cobro_estado|REVISION', 'not:ultimo_cobro_tx_id|is|null']))
   })
 
   it('sin llave privada: ni lectura ni Wompi', async () => {

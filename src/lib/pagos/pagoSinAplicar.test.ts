@@ -88,7 +88,8 @@ describe('alerta de un APPROVED sin aplicar', () => {
     const ops = montar()
     const r = await aplicarTransaccionAprobada(tx({ reference: AUTO, amount_in_cents: 1 }), 'webhook')
     expect(r).toEqual({ tipo: 'monto_invalido' })
-    expect(marcas(ops)).toEqual(['REVISION'])
+    // CIERRE 9: antes de la marca guarda el id del pago (escritura sin estado).
+    expect(marcas(ops)).toEqual([undefined, 'REVISION'])
     expect(enviarAlertaPagoSinAplicar).toHaveBeenCalledTimes(1)
     expect(enviarAlertaRevision).not.toHaveBeenCalled()
   })
@@ -113,7 +114,7 @@ it('la alerta de la guarda lleva el monto cobrado', async () => {
   const r = await aplicarTransaccionAprobada(tx({ reference: AUTO }), 'webhook')
   expect(r.tipo).toBe('estado_cambio')
   expect(vi.mocked(enviarAlertaRevision).mock.calls[0][0]).toEqual([
-    { restauranteId: REST, motivo: 'estado cambio', referencia: AUTO, txId: TX, monto: textoMonto(PRECIO, 'COP') },
+    { restauranteId: REST, fuenteId: 'f1', motivo: 'estado cambio', referencia: AUTO, txId: TX, monto: textoMonto(PRECIO, 'COP') },
   ])
 })
 

@@ -73,20 +73,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Motivo invalido' }, { status: 400 })
   }
 
-  // FRENO DE EMERGENCIA (CIERRE 4): con el cobro automatico deshabilitado no se
-  // ENCIENDE nada. Apagar sigue funcionando siempre: salir tiene que ser mas
-  // facil que entrar, tambien con el freno puesto.
-  if (activar && !cobroAutomaticoHabilitado()) {
-    console.info('[wompi/cobro-automatico] encendido rechazado: cobro automatico deshabilitado')
-    return NextResponse.json(
-      {
-        error: 'La renovación automática todavía no está disponible. Puedes renovar tu plan a mano desde esta página.',
-        motivo: 'cobro_deshabilitado',
-      },
-      { status: 409 }
-    )
-  }
-
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) {
@@ -105,6 +91,20 @@ export async function POST(request: Request) {
   if (restError || !rest) {
     console.error('[wompi/cobro-automatico] lectura de restaurante fallo:', restError?.message)
     return NextResponse.json({ error: 'Restaurante no disponible' }, { status: 500 })
+  }
+
+  // FRENO DE EMERGENCIA (CIERRE 4, por restaurante desde CIERRE 9): sin el cobro
+  // habilitado para ESTE restaurante no se ENCIENDE nada. Apagar sigue
+  // funcionando siempre: salir tiene que ser mas facil que entrar.
+  if (activar && !cobroAutomaticoHabilitado(rest.id)) {
+    console.info(`[wompi/cobro-automatico] encendido rechazado: cobro automatico deshabilitado restaurante=${rest.id}`)
+    return NextResponse.json(
+      {
+        error: 'La renovación automática todavía no está disponible. Puedes renovar tu plan a mano desde esta página.',
+        motivo: 'cobro_deshabilitado',
+      },
+      { status: 409 }
+    )
   }
 
   const admin = createAdminClient()

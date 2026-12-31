@@ -18,7 +18,9 @@ describe('datos personales', () => {
 
   it.each(['app/registro/page.tsx', 'app/completa-perfil/page.tsx'])('%s crea restaurantes y muestra la aceptacion', (ruta) => {
     const src = fuente(ruta)
-    expect(src).toMatch(/\.from\('restaurantes'\)\s*\.insert\(/)
+    // CIERRE 9: el insert vive en lib/crearRestaurante; la pagina lo llama.
+    expect(src).toMatch(/await crearRestaurante\(/)
+    expect(fuente('lib/crearRestaurante.ts')).toMatch(/\.from\('restaurantes'\)\s*\.insert\(/)
     expect(src).toContain('<AceptacionLegal />')
   })
 

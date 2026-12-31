@@ -72,7 +72,7 @@ export default function MenuPublicoPage() {
   const { data: promosRaw, isLoading: l5, error: errorPromos, mutate: mutatePromos } = usePromos(restId)
   const { data: platoGanador, isLoading: l6 } = usePlatoGanador(restId)
   const { data: config, isLoading: l7, error: errorConfig, mutate: mutateConfig } = useConfigRestaurante(restId)
-  const { data: horariosData, isLoading: l8 } = useHorarios(restId)
+  const { data: horariosData, isLoading: l8, error: errorHorarios } = useHorarios(restId)
 
   // Falló Y no hay nada cargado (CIERRE 7b). Si solo falla un refresco, SWR
   // conserva los datos y el menú sigue en pantalla.
@@ -81,11 +81,12 @@ export default function MenuPublicoPage() {
   const fallaCombos = !!errorCombos && combosRaw === undefined
   const fallaPromos = !!errorPromos && promosRaw === undefined
   const fallaConfig = !!errorConfig && config === undefined
+  const fallaHorarios = !!errorHorarios && horariosData === undefined
 
   // Sin datos, isLoading vuelve a true en cada reintento automático de SWR: el
   // `!falla` evita que la pantalla de error parpadee a "Cargando menú...".
   const cargando = cargandoRest || (!!restId && (
-    l1 || (l2 && !errorCalif) || l3 || (l4 && !fallaCombos) || (l5 && !fallaPromos) || l6 || (l7 && !fallaConfig) || l8
+    l1 || (l2 && !errorCalif) || l3 || (l4 && !fallaCombos) || (l5 && !fallaPromos) || l6 || (l7 && !fallaConfig) || (l8 && !fallaHorarios)
   ))
 
   useTick(60_000)
@@ -386,6 +387,7 @@ export default function MenuPublicoPage() {
           <RestaurantLanding
             restaurante={restaurante}
             horariosRest={horariosRest}
+            fallaHorarios={fallaHorarios}
             esBasicoPublico={esBasicoPublico}
             color={color}
             estado={estadoRest}
@@ -488,6 +490,7 @@ export default function MenuPublicoPage() {
                 </span>
               </>
             )}
+            {fallaHorarios && <span>· Horario no disponible ahora</span>}
           </div>
         </div>
 

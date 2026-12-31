@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase-browser'
+import { estadoRestaurante } from '@/lib/estadoRestaurante'
 import type { Usuario, ConfigRestaurante } from '@/types'
 import { useRestauranteByUserId } from './data/useRestauranteByUserId'
 
@@ -59,17 +60,24 @@ export function useAuth() {
     }
   }, [])
 
-  const { data: restaurante, error, isLoading: restauranteCargando, mutate: mutateRestaurante } = useRestauranteByUserId(usuario?.id ?? null)
+  const { data: restaurante, error, isLoading: restauranteCargando, isValidating, mutate: mutateRestaurante } = useRestauranteByUserId(usuario?.id ?? null)
 
-  // La lectura falló y no hay nada en caché (CIERRE 6b). Distinto de "no tiene
-  // restaurante", que es restaurante === null con errorRestaurante === false.
-  const errorRestaurante = !!error && restaurante === undefined
+  // errorRestaurante: la lectura falló y no hay restaurante que mostrar (CIERRE
+  // 6b). sinRestaurante: se leyó bien y NO tiene (CIERRE 9). `restaurante: null`
+  // por sí solo no dice cuál de los dos es, ni si todavía está cargando.
+  const { errorRestaurante, sinRestaurante } = estadoRestaurante({
+    sesionCargando: sessionCargando,
+    hayUsuario: !!usuario,
+    restaurante,
+    hayError: !!error,
+    validando: restauranteCargando || isValidating,
+  })
 
   // SWR reintenta solo tras un fallo y vuelve a poner isLoading: sin el
   // !errorRestaurante la página alternaría entre el error y "Cargando...".
   const cargando = sessionCargando || (!!usuario && restauranteCargando && !errorRestaurante)
 
-  return { usuario, restaurante: restaurante ?? null, cargando, errorRestaurante, mutateRestaurante }
+  return { usuario, restaurante: restaurante ?? null, cargando, errorRestaurante, sinRestaurante, mutateRestaurante }
 }
 
 // ── useConfig: configuración del restaurante ──

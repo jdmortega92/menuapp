@@ -33,7 +33,7 @@ function aSlug(texto: string): string {
 
 // Nombre normal: igual que siempre. Reservado o vacío (nombre sin letras ni
 // números latinos): se le agrega la ciudad. Un duplicado NO se resuelve aquí: lo
-// rechaza la base y la página pide otro nombre, como hasta ahora.
+// rechaza la base y lib/crearRestaurante prueba con un sufijo.
 export function generarSlug(nombre: string, ciudad: string): string {
   const base = aSlug(nombre)
   if (base && !SLUGS_RESERVADOS.includes(base)) return base

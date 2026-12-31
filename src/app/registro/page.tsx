@@ -1,16 +1,16 @@
 'use client'
 
-import { useState, useEffect, Suspense } from 'react'
+import { useState, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { registrarConEmail, loginConGoogle } from '@/lib/auth'
 import { createClient } from '@/lib/supabase-browser'
-import { generarSlug } from '@/lib/slug'
+import { crearRestaurante } from '@/lib/crearRestaurante'
 import AceptacionLegal from '@/components/AceptacionLegal'
 import PasswordInput from '@/components/ui/PasswordInput'
 import { isPasswordValid, getPasswordError } from '@/lib/passwordValidation'
 import PhoneInput from '@/components/ui/PhoneInput'
 import Select from '@/components/ui/Select'
-import { TIPOS_NEGOCIO, MAX_TIPO_DETALLE, textoTipoNegocio, tipoDetalleParaGuardar } from '@/lib/tiposNegocio'
+import { TIPOS_NEGOCIO, MAX_TIPO_DETALLE, textoTipoNegocio } from '@/lib/tiposNegocio'
 
 function RegistroContent() {
   const router = useRouter()
@@ -30,7 +30,7 @@ function RegistroContent() {
   const [whatsapp, setWhatsapp] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-
+  const cuentaCreada = useRef<{ correo: string; id: string } | null>(null)
 
   // OJO si algun dia se agrega un flag de carga aqui (p. ej. setCargando(true)):
   // signInWithOAuth navega FUERA en la misma pestana, y al volver con el boton
@@ -46,46 +46,34 @@ function RegistroContent() {
     }
   }
 
-  async function crearRestaurante(userId: string) {
-    const supabase = createClient()
-    const slug = generarSlug(nombre, ciudad)
-
-    const { error: dbError } = await supabase
-      .from('restaurantes')
-      .insert({
-        usuario_id: userId,
-        nombre,
-        tipo,
-        tipo_detalle: tipoDetalleParaGuardar(tipo, tipoDetalle),
-        ciudad,
-        whatsapp,
-        slug,
-        // plan NO se manda (CIERRE 1): las columnas de facturacion no las
-        // escribe el navegador. La DB pone 'gratis' por default.
-        idioma: 'es',
-      })
-
-    if (dbError) {
-      if (dbError.message.includes('slug')) {
-        setError('Ese nombre ya está en uso. Intenta con otro.')
-      } else {
-        setError('Error al crear el restaurante: ' + dbError.message)
-      }
-      return false
+  // Crea el restaurante y lleva al panel. Un nombre repetido no detiene a nadie
+  // (lib/crearRestaurante). Si falla, reintentar NO vuelve a crear la cuenta.
+  async function terminarAlta(userId: string) {
+    const resultado = await crearRestaurante(createClient(), userId, { nombre, tipo, tipoDetalle, ciudad, whatsapp })
+    if (resultado === 'error') {
+      setError('Tu cuenta está lista, pero no pudimos guardar tu negocio. Revisa tu conexión e intenta de nuevo.')
+      return
     }
-
-    // Crear config_restaurante
-    const { data: restData } = await supabase
-      .from('restaurantes')
-      .select('id')
-      .eq('usuario_id', userId)
-      .single()
-
-    if (restData) {
-      await supabase.from('config_restaurante').upsert({ restaurante_id: restData.id }, { onConflict: 'restaurante_id' })
+    if (resultado === 'creado') {
+      // Correo de bienvenida (F3): fire-and-forget, nunca bloquea el flujo.
+      fetch('/api/emails', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tipo: 'bienvenida' }),
+      }).catch(console.error)
     }
+    router.push('/dashboard')
+  }
 
-    return true
+  // Sin sesión (falta confirmar el correo, o caducó) la base rechaza el alta: al
+  // iniciar sesión, el panel lleva a /completa-perfil para terminarla.
+  async function terminarConSesion(userId: string) {
+    const { data: { session } } = await createClient().auth.getSession()
+    if (!session) {
+      setError('Tu cuenta ya está registrada. Inicia sesión para terminar de crear tu negocio.')
+      return
+    }
+    await terminarAlta(userId)
   }
 
   async function handleRegistro(e: React.FormEvent) {
@@ -118,19 +106,18 @@ function RegistroContent() {
         return
       }
 
-      const ok = await crearRestaurante(user.id)
-      if (ok) {
-        // Correo de bienvenida (F3): fire-and-forget, nunca bloquea el flujo.
-        fetch('/api/emails', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tipo: 'bienvenida' }),
-        }).catch(console.error)
-        router.push('/dashboard')
-      }
+      await terminarAlta(user.id)
       setCargando(false)
     } else {
-      // Registro normal con email/password
+      // Registro normal con email/password. La cuenta se crea UNA vez por correo
+      // (CIERRE 9): en un reintento se sigue con la que ya existe.
+      const correo = email.trim().toLowerCase()
+      const yaCreada = cuentaCreada.current
+      if (yaCreada?.correo === correo) {
+        await terminarConSesion(yaCreada.id)
+        setCargando(false)
+        return
+      }
       const { data, error: authError } = await registrarConEmail(email, password)
 
       if (authError) {
@@ -157,16 +144,8 @@ function RegistroContent() {
         return
       }
 
-      const ok = await crearRestaurante(data.user.id)
-      if (ok) {
-        // Correo de bienvenida (F3): fire-and-forget, nunca bloquea el flujo.
-        fetch('/api/emails', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tipo: 'bienvenida' }),
-        }).catch(console.error)
-        router.push('/dashboard')
-      }
+      cuentaCreada.current = { correo, id: data.user.id }
+      await terminarConSesion(data.user.id)
       setCargando(false)
     }
   }
@@ -437,7 +416,7 @@ function RegistroContent() {
                   marginBottom: '16px', textAlign: 'center',
                 }}>
                   {error}
-                  {error.includes('ya está registrado') && (
+                  {/ya está registrad[oa]/.test(error) && (
                     <div style={{ marginTop: '8px' }}>
                       <span
                         onClick={() => router.push(`/login?email=${encodeURIComponent(email)}`)}

@@ -12,13 +12,14 @@ export interface HorarioRestaurante {
   cerrado: boolean
 }
 
-async function fetchHorarios(restauranteId: string): Promise<HorarioRestaurante[]> {
+// Lanza si la lectura falla (CIERRE 9): [] SOLO si de verdad no hay horario.
+export async function fetchHorarios(restauranteId: string): Promise<HorarioRestaurante[]> {
   const supabase = createClient()
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('horarios')
     .select('*')
     .eq('restaurante_id', restauranteId)
-
+  if (error) throw error
   return (data ?? []) as HorarioRestaurante[]
 }
 

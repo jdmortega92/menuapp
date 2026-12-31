@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { cobrarConFuente, obtenerTransaccion, LIMITE_COBRO_MS, LIMITE_WOMPI_MS } from './wompiApi'
+import { buscarTransaccionesPorReferencia, cobrarConFuente, obtenerTransaccion, LIMITE_COBRO_MS, LIMITE_WOMPI_MS } from './wompiApi'
 import { clasificarPost } from './pagos/cobroEstado'
 
 // N7: ninguna peticion a Wompi espera para siempre, y un cobro sin respuesta es
@@ -64,9 +64,43 @@ describe('limite de tiempo', () => {
     expect(await obtenerTransaccion(ID, 't')).toMatchObject({ ok: false, status: 0 })
   })
 
-  it('un 422 sin cuerpo legible sigue siendo un rechazo', async () => {
+  // CIERRE 9: antes contaba como rechazo. Sin saber por que, puede ser la
+  // referencia repetida, y decir "no se te cobro nada" podria ser falso.
+  it('un 422 sin cuerpo legible no se da por rechazado', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 422, json: async () => { throw new TypeError('terminated') } })
-    expect(clasificarPost(await cobrarConFuente(COBRO, 't')).tipo).toBe('rechazado')
+    expect(clasificarPost(await cobrarConFuente(COBRO, 't')).tipo).toBe('referencia_repetida')
+  })
+
+  it.each([
+    [{ reference: ['La referencia ya ha sido usada'] }, 'referencia_repetida'],
+    [{ payment_source_id: ['La fuente no existe'] }, 'rechazado'],
+    [{ signature: ['La firma es invalida'] }, 'rechazado'],
+  ])('422 con mensajes %j -> %s', async (messages, tipo) => {
+    fetchMock.mockResolvedValue({
+      ok: false, status: 422, json: async () => ({ error: { type: 'INPUT_VALIDATION_ERROR', messages } }),
+    })
+    expect(clasificarPost(await cobrarConFuente(COBRO, 't')).tipo).toBe(tipo)
+  })
+
+  it('CIERRE 9: recurrent solo viaja con tarjeta', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 201, json: async () => ({ data: { id: ID, status: 'PENDING' } }) })
+    await cobrarConFuente(COBRO, 't')
+    await cobrarConFuente({ ...COBRO, recurrente: true }, 't')
+    const cuerpos = fetchMock.mock.calls.map((c) => JSON.parse((c[1] as RequestInit).body as string))
+    expect(cuerpos[0]).not.toHaveProperty('recurrent')
+    expect(cuerpos[1].recurrent).toBe(true)
+  })
+
+  it.each([
+    [[], 'ninguna'],
+    [[{ id: ID, reference: 'mia', status: 'APPROVED' }, { id: '1-1-1', reference: 'otra' }], 'encontradas'],
+    [[{ id: '1-1-1', reference: 'otra', status: 'APPROVED' }], 'no_sirve'],
+    [{ id: ID, reference: 'mia' }, 'no_sirve'],
+  ])('CIERRE 9: busqueda por referencia, datos %j -> %s', async (data, tipo) => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ data }) })
+    const r = await buscarTransaccionesPorReferencia('mia', 't')
+    expect(r.tipo).toBe(tipo)
+    if (r.tipo === 'encontradas') expect(r.transacciones.map((t) => t.id)).toEqual([ID])
   })
 })
 

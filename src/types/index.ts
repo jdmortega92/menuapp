@@ -33,8 +33,8 @@ export interface Restaurante {
    *  porque los inserts de registro no lo escriben (default/backfill de la DB);
    *  ausente == nunca-pago para todos los consumidores (chequeos falsy). */
   fue_pago?: boolean
-  /** Fin del ciclo pagado. Hoy NADIE la escribe (null en toda fila existente);
-   *  el webhook de Wompi (F4.a-2) será su primer escritor. */
+  /** Fin del ciclo pagado. La escribe solo un pago aprobado, manual o
+   *  automático (lib/pagos/aplicarTransaccion). null = nunca ha pagado. */
   plan_expira: string | null
   /** Cambio de plan DIFERIDO al fin del ciclo pagado (F4.b-1). Cancelar un plan
    *  pago con tiempo restante NO baja el plan: agenda el cambio aquí y deja

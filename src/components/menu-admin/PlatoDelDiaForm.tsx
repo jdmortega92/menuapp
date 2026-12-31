@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import { Check, TriangleAlert } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
@@ -12,6 +12,8 @@ import { formato12h } from '@/lib/time'
 import { fechaColombia, diaCodigoColombia } from '@/lib/fechas'
 import { formatoPrecio } from '@/lib/precio'
 import { invalidateAll } from '@/lib/swr'
+import { guardarDestacado, quitarDestacado } from '@/lib/destacados'
+import { useRefrescoDiferido } from '@/hooks/useRefrescoDiferido'
 import { MAX_PRECIO } from './PlatoForm'
 import type { Variante } from '@/types'
 
@@ -52,10 +54,10 @@ export function validarPlatoDia(
 // gateado en platoDiaSwr !== undefined. El borrador se siembra UNA vez por montaje
 // desde `initial` (reemplaza el efecto de seeding de la página — las revalidaciones
 // de fondo del MISMO registro ya no pisan una edición en curso).
-// SECUENCIA DEL GUARDADO (delete+insert → id NUEVO → la key remonta): el tick
-// "✓ Guardado" se muestra ANTES de invalidar y el invalidateAll corre dentro del
-// timeout de 1.2s — si se esperara la revalidación primero, el remount keyed
-// mataría el tick en el acto. El remount post-tick resiembra desde lo guardado
+// SECUENCIA DEL GUARDADO (lib/destacados: actualiza la fila, o la crea → id NUEVO →
+// la key remonta): el tick "✓ Guardado" se muestra ANTES de invalidar y el
+// invalidateAll corre 1.2s después (useRefrescoDiferido) — si se esperara la
+// revalidación primero, el remount keyed mataría el tick en el acto. El remount post-tick resiembra desde lo guardado
 // (mismos valores) y resetea intento/touched, igual que una carga fresca.
 function PlatoDelDiaForm({
   restId,
@@ -92,6 +94,11 @@ function PlatoDelDiaForm({
   const [guardado, setGuardado] = useState(false)
   const [intento, setIntento] = useState(false)
   const [touched, setTouched] = useState<Record<string, boolean>>({})
+  const [fallo, setFallo] = useState('')
+  const refrescarLuego = useRefrescoDiferido(useCallback(() => {
+    setGuardado(false)
+    void invalidateAll('plato-del-dia')
+  }, []))
 
   function getHorarioPlato(platoId: string): { hora_inicio: string; hora_fin: string } | null {
     return horariosPorPlato.get(platoId) ?? null
@@ -105,18 +112,10 @@ function PlatoDelDiaForm({
       activo: ganadorActivo,
       platoId: ganadorPlatoId,
     }, variantesActuales)
-    if (Object.keys(errores).length > 0 || !restId) return
+    if (guardando || guardado || Object.keys(errores).length > 0 || !restId) return
+    setFallo('')
     setGuardando(true)
-    const supabase = createClient()
-
-    // Borrar cualquier plato del día anterior (activo o no) para garantizar
-    // exactamente 0 o 1 fila por restaurante — maybeSingle() en el hook
-    // lanza error con múltiples filas y SWR devolvería null silenciosamente.
-    await supabase.from('plato_del_dia').delete().eq('restaurante_id', restId)
-
-    // Insertar nuevo
-    await supabase.from('plato_del_dia').insert({
-      restaurante_id: restId,
+    const ok = await guardarDestacado(createClient(), 'plato_del_dia', restId, {
       plato_id: config.platoId,
       variante_id: config.varianteId || null,
       precio_especial: parseInt(config.precioEspecial),
@@ -125,20 +124,21 @@ function PlatoDelDiaForm({
       activo: true,
       fecha: fechaColombia(),
     })
-
     setGuardando(false)
+    if (!ok) {
+      setFallo('No pudimos guardar el plato del día. Revisa tu conexión e intenta de nuevo.')
+      return
+    }
     setGuardado(true)
     // Invalidar DESPUÉS del tick (ver nota de secuencia arriba).
-    setTimeout(() => {
-      setGuardado(false)
-      invalidateAll('plato-del-dia')
-    }, 1200)
+    refrescarLuego()
   }
 
   async function desactivar() {
     if (!restId) return
-    const supabase = createClient()
-    await supabase.from('plato_del_dia').delete().eq('restaurante_id', restId)
+    setFallo('')
+    const ok = await quitarDestacado(createClient(), 'plato_del_dia', restId)
+    if (!ok) setFallo('No pudimos desactivar el plato del día. Revisa tu conexión e intenta de nuevo.')
     // La revalidación deja platoDiaSwr en null → la key pasa a 'new' y el form
     // remonta con los defaults (reemplaza el reset manual del config).
     await invalidateAll('plato-del-dia')
@@ -349,6 +349,7 @@ function PlatoDelDiaForm({
           )
         })()}
 
+        {fallo && <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginBottom: '10px' }}>{fallo}</div>}
         <Boton onClick={guardar} disabled={guardando || guardado}
           style={{ width: '100%', opacity: valido ? 1 : 0.5, cursor: valido ? 'pointer' : 'default' }}>
           {guardando ? 'Guardando...' : guardado ? <><Icono icono={Check} size={14} /> Guardado</> : activo ? 'Actualizar plato del día' : 'Guardar plato del día'}

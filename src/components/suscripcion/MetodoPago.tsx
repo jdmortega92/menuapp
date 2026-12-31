@@ -42,12 +42,14 @@ interface Props {
    *  las dos tienen que estar de acuerdo sobre si hay una cancelacion viva. */
   cancelacionPendiente: boolean
   /** Freno del cobro automatico (CIERRE 4, lib/frenoCobro). false = el cron no
-   *  cobra a nadie: se oculta el interruptor y todo texto que prometa una
-   *  renovacion automatica. Guardar y quitar el metodo siguen funcionando. */
+   *  cobra a este restaurante: se oculta todo texto que prometa una renovacion
+   *  automatica, y el interruptor solo aparece para apagarlo. Guardar y quitar el metodo siguen funcionando. */
   cobroHabilitado: boolean
   /** El cobro automatico del periodo vigente fallo y no se reintenta (C-4,
    *  CIERRE 6b). Lo calcula la pagina con lib/renovacion. */
   cobroFallido: boolean
+  /** El cobro del periodo vigente salio y sigue sin resolver (CIERRE 9). */
+  cobroPendiente: boolean
   /** Revalida la fila del restaurante tras encender/apagar. Puede devolver una
    *  promesa (lo hace: es el mutate de SWR) y aqui SE ESPERA — ver
    *  cambiarCobroAutomatico. */
@@ -63,6 +65,7 @@ export default function MetodoPago({
   cancelacionPendiente,
   cobroHabilitado,
   cobroFallido,
+  cobroPendiente,
   onCambioCobro,
 }: Props) {
   const { data: fuente, error: errorFuente, mutate } = useFuentePago(restauranteId)
@@ -131,10 +134,16 @@ export default function MetodoPago({
         body: JSON.stringify({ telefono, aceptaReglamento, aceptaDatos }),
       })
       if (!res.ok) {
+        // 429: el mensaje del server dice cuánto esperar (CIERRE 9).
+        const limite = res.status === 429 ? (await res.json().catch(() => null))?.error : null
         setError(
-          res.status === 409
-            ? 'Ya tienes un método de pago guardado o en proceso.'
-            : 'No pudimos conectar con Nequi. Intenta de nuevo en un momento.'
+          typeof limite === 'string'
+            ? limite
+            : res.status === 409
+              ? 'Ya tienes un método de pago guardado o en proceso.'
+              : res.status === 429
+                ? 'Pediste guardar tu Nequi muchas veces seguidas. Espera una hora e intenta de nuevo.'
+                : 'No pudimos conectar con Nequi. Intenta de nuevo en un momento.'
         )
         return
       }
@@ -284,6 +293,8 @@ export default function MetodoPago({
                       que no va a existir. */}
                   {cobroFallido
                     ? 'Método guardado. El último cobro automático no se completó.'
+                    : cobroPendiente
+                      ? 'Método guardado. Hay un cobro de tu renovación en proceso.'
                     : renuevaDeVerdad
                       ? 'Con este método renovamos tu plan automáticamente.'
                       : 'Método guardado. No cobramos nada automáticamente.'}
@@ -303,7 +314,7 @@ export default function MetodoPago({
                 aceptarlos. Monto de lib/planes, fecha de plan_expira: ni un solo
                 numero escrito a mano.
                 Con el freno puesto (CIERRE 4) no hay cobro que divulgar: el
-                bloque y el interruptor de abajo se omiten enteros. */}
+                bloque se omite entero. */}
             {cobroHabilitado && (
             <div style={{
               background: 'var(--bg-tertiary)', borderRadius: 'var(--radius-md)',
@@ -311,8 +322,8 @@ export default function MetodoPago({
               color: 'var(--text-secondary)', lineHeight: 1.6,
             }}>
               <div>Monto: <strong style={{ color: 'var(--text-primary)' }}>${formatoPrecio(precio)}</strong> {cadencia}</div>
-              {/* Con el cobro de este periodo fallido no hay fecha que anunciar. */}
-              {!cobroFallido && <div>
+              {/* Con el cobro de este periodo fallido o en curso no hay fecha que anunciar. */}
+              {!cobroFallido && !cobroPendiente && <div>
                 {renuevaDeVerdad ? 'Próximo cobro: ' : 'Se cobraría el: '}
                 <strong style={{ color: 'var(--text-primary)' }}>
                   {fechaCobro || 'unos días antes de que venza tu plan'}
@@ -322,7 +333,7 @@ export default function MetodoPago({
                     para no ver un cargo "adelantado" y creer que le fallamos. */}
                 {fechaVence && ` (tu plan vence el ${fechaVence})`}
               </div>}
-              <div>Se renueva {cadencia} hasta que tú lo apagues.</div>
+              <div>{optInVivo ? 'Se renueva' : 'Si la activas, se renueva'} {cadencia} hasta que tú lo apagues.</div>
               <div>Puedes apagarlo aquí mismo cuando quieras, sin perder el tiempo que ya pagaste.</div>
               <div>Método que se usa: <strong style={{ color: 'var(--text-primary)' }}>Nequi {fuente.telefono_enmascarado}</strong>.</div>
             </div>
@@ -345,7 +356,9 @@ export default function MetodoPago({
                 /api/wompi/cobro-automatico, que un cliente no puede saltarse.
                 Se deshabilita en vez de ocultarse porque el usuario tiene que
                 VER que existe y por qué no puede usarlo ahora. */}
-            {cobroHabilitado && (() => {
+            {/* Con el freno puesto solo aparece si quedó encendida, y solo para
+                apagarla: sin esto se cobraría al soltar el freno (CIERRE 9). */}
+            {(cobroHabilitado || cobroAutomatico) && (() => {
               const bloqueadoPorCancelacion = cancelacionPendiente && !cobroAutomatico
               const inactivo = cambiandoCobro || bloqueadoPorCancelacion
               return (
@@ -375,6 +388,12 @@ export default function MetodoPago({
                       pero una fila vieja puede estar así. Se dice la verdad y se
                       deja apagar. El cron igual no la cobra: debeCobrarse se
                       niega con plan_programado. */}
+                  {!cobroHabilitado && !cancelacionPendiente && (
+                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '6px', marginLeft: '22px', lineHeight: 1.45 }}>
+                      La renovación automática no está disponible por ahora: no te cobraremos aunque esta
+                      casilla esté marcada. Puedes apagarla aquí mismo.
+                    </div>
+                  )}
                   {cancelacionPendiente && cobroAutomatico && (
                     <div style={{ fontSize: '11px', color: 'var(--color-warning)', marginTop: '6px', marginLeft: '22px', lineHeight: 1.45 }}>
                       Tienes una cancelación programada: no te cobraremos la renovación aunque esta
@@ -424,8 +443,8 @@ export default function MetodoPago({
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: '13px', fontWeight: 500 }}>No pudimos guardar tu Nequi</div>
                 <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.45 }}>
-                  La solicitud no se aprobó o expiró. No se guardó ningún método y no se cobró nada.
-                  Puedes intentarlo otra vez.
+                  La solicitud no se aprobó o pasaron más de 24 horas sin respuesta. No se guardó
+                  ningún método y no se cobró nada. Puedes intentarlo otra vez.
                 </div>
               </div>
             </div>

@@ -21,8 +21,8 @@ export interface CambioPlanParams {
   // Opcionales por compatibilidad: sin periodo se usa el copy sin etiqueta.
   periodo_nuevo?: string
   periodo_anterior?: string
-  /** Bajada DIFERIDA (F4.b-1): 'YYYY-MM-DD' en que se aplicará el cambio. Solo
-   *  aplica a bajadas; sin ella el copy sigue siendo el inmediato de siempre. */
+  /** Bajada DIFERIDA (F4.b-1): 'YYYY-MM-DD', el último día del plan pagado; el
+   *  cambio se aplica al día siguiente (CIERRE 9). Solo aplica a bajadas; sin ella el copy sigue siendo el inmediato de siempre. */
   fecha_cambio?: string
   /** Renovación: el plan_expira que se le pasó a aplicar_pago_aprobado. */
   plan_expira?: string
@@ -81,7 +81,12 @@ export function cambioPlan({ plan_nuevo, plan_anterior, periodo_nuevo, periodo_a
 
   if (variante === 'cambio_periodo') {
     const titulo = `Tu plan ${nombreNuevo} ahora es ${periodo_nuevo}`
-    const detalle = `Solo cambió la facturación de tu suscripción: desde tu próximo cobro será ${periodo_nuevo}. Tus funciones siguen exactamente igual.`
+    // Sin prometer un próximo cobro: la renovación puede estar apagada (CIERRE 9).
+    const fecha = plan_expira ? fechaLargaColombia(plan_expira) : ''
+    const detalle =
+      `Solo cambió la facturación de tu suscripción: ahora es ${periodo_nuevo}.` +
+      (fecha ? ` Tu plan sigue activo hasta el ${fecha}.` : '') +
+      ' Tus funciones siguen exactamente igual.'
 
     const html = envolverHtml(`
           <h1 style="font-size:20px;color:#2A2523;margin:0 0 12px;">${escaparHtml(titulo)}</h1>
@@ -150,10 +155,10 @@ export function cambioPlan({ plan_nuevo, plan_anterior, periodo_nuevo, periodo_a
   const esDiferido = fechaLarga !== ''
 
   const titulo = esDiferido
-    ? `Tu plan cambiará a ${nombreConPeriodo} el ${fechaLarga}`
+    ? `Tu plan cambiará a ${nombreConPeriodo} después del ${fechaLarga}`
     : `Tu plan cambió a ${nombreConPeriodo}`
   const primeraLinea = esDiferido
-    ? `Tu plan ${NOMBRE_PLAN[plan_anterior] ?? plan_anterior} sigue activo hasta el ${fechaLarga}: conservas todo lo que pagaste hasta esa fecha. Ese día pasarás a ${nombreNuevo}.`
+    ? `Tu plan ${NOMBRE_PLAN[plan_anterior] ?? plan_anterior} sigue activo hasta el ${fechaLarga}: conservas todo lo que pagaste hasta esa fecha. Al día siguiente pasarás a ${nombreNuevo}.`
     : 'Listo, el cambio ya está aplicado y tu menú sigue en línea.'
   const notaFinal = esDiferido
     ? `Después del cambio: ${nota.charAt(0).toLowerCase()}${nota.slice(1)}`

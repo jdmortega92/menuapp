@@ -9,7 +9,7 @@
 //                     APROBADO (el webhook ya aplico y su marca fallo). Sin
 //                     guarda, sin aplicar, sin alerta, sin correo. Si la lectura
 //                     falla, la fila sigue INICIADO para manana.
-//   sin tx id                 -> REVISION (la busqueda por referencia es 5c)
+//   sin tx id                 -> REVISION
 //   GET /transactions/{id}:
 //     APPROVED                -> si el restaurante sigue como se le cobro (plan,
 //                                periodo_plan, plan_expira): camino compartido
@@ -18,6 +18,10 @@
 //     DECLINED/VOIDED/ERROR   -> FALLIDO + correo al dueno (camino de fallo compartido)
 //     PENDING                 -> esperar; REVISION pasados 7 dias
 //     lo que no cuadre        -> REVISION
+// Despues, con el mismo camino, las filas en REVISION que tienen tx id (CIERRE
+// 9): un rechazo definitivo las pasa a FALLIDO y un APPROVED que todavia
+// corresponde se aplica. Cualquier otra cosa las deja como estan, sin volver a
+// alertar (REVISION -> REVISION no se escribe).
 // Las decisiones son de lib/pagos/conciliacion (puro, testeado). Aqui JAMAS hay
 // un POST: el unico llamado a Wompi es obtenerTransaccion (GET, llave privada).
 // Sin llave privada o sin entorno coherente no se consulta nada.
@@ -101,23 +105,42 @@ export async function conciliarCobros(
     return resumen
   }
 
-  const leer = () =>
+  const COLUMNAS =
+    'id, restaurante_id, ultimo_cobro_periodo, ultimo_cobro_referencia, ultimo_cobro_tx_id, ultimo_cobro_en'
+  const leerIniciados = () =>
     admin
       .from('fuentes_pago')
-      .select('id, restaurante_id, ultimo_cobro_periodo, ultimo_cobro_referencia, ultimo_cobro_tx_id, ultimo_cobro_en')
+      .select(COLUMNAS)
       .eq('ultimo_cobro_estado', 'INICIADO')
       .lt('ultimo_cobro_en', corteConciliacion(ahora))
       .order('ultimo_cobro_en', { ascending: true })
       .limit(MAXIMO_FILAS)
-  let lectura = await leer()
-  if (lectura.error) lectura = await leer() // un reintento
+  let lectura = await leerIniciados()
+  if (lectura.error) lectura = await leerIniciados() // un reintento
   if (lectura.error) {
     console.error(`[${ETQ}] lectura de filas INICIADO fallo:`, lectura.error.message)
     resumen.errores++
     return resumen
   }
 
-  const filas = (lectura.data ?? []) as FilaFuente[]
+  // Las mas NUEVAS primero: son las que todavia pueden aplicarse. Las viejas que
+  // nadie resolvio no pueden taparlas.
+  const leerRevision = () =>
+    admin
+      .from('fuentes_pago')
+      .select(COLUMNAS)
+      .eq('ultimo_cobro_estado', 'REVISION')
+      .not('ultimo_cobro_tx_id', 'is', null)
+      .order('ultimo_cobro_en', { ascending: false })
+      .limit(MAXIMO_FILAS)
+  let enRevision = await leerRevision()
+  if (enRevision.error) enRevision = await leerRevision()
+  if (enRevision.error) {
+    console.error(`[${ETQ}] lectura de filas REVISION fallo:`, enRevision.error.message)
+    resumen.errores++
+  }
+
+  const filas = [...(lectura.data ?? []), ...(enRevision.data ?? [])] as FilaFuente[]
   for (const fila of filas) {
     // LIMITE DE TIEMPO (CIERRE 6b): con Wompi lento, muchas filas se comerian la
     // corrida y nadie llegaria a los vencimientos.
@@ -160,11 +183,13 @@ export async function conciliarCobros(
         destino: 'REVISION',
         motivo,
         etiqueta: ETQ,
+        ...(monto ? { pagoAprobado: true as const } : {}),
       })
       if (r.marca === 'marcado') {
         resumen.revision++
         alertas.push({
           restauranteId: fila.restaurante_id,
+          fuenteId: fila.id,
           motivo,
           referencia: fila.ultimo_cobro_referencia,
           txId: fila.ultimo_cobro_tx_id,

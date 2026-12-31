@@ -52,7 +52,9 @@ export default function PlatoCard({
   const sobreMarca = textoSobre(color)
   const sePide = plato.disponible && !cerrado
   return (
-    <div className="tap-card" style={{
+    // Toda la tarjeta abre el detalle (CIERRE 9); + y − frenan el toque.
+    <div className="tap-card" onClick={() => sePide && onOpenDetalle()} style={{
+      cursor: sePide ? 'pointer' : 'default',
       background: 'var(--theme-surface)',
       border: '1px solid var(--theme-border)',
       borderRadius: 'var(--theme-radius-card)',
@@ -63,12 +65,11 @@ export default function PlatoCard({
       marginBottom: '8px',
       opacity: plato.disponible ? 1 : 0.4,
     }}>
-      <div onClick={() => sePide && onOpenDetalle()} style={{
+      <div style={{
         width: '64px',
         height: '64px',
         borderRadius: 'var(--theme-radius-image)',
         flexShrink: 0,
-        cursor: sePide ? 'pointer' : 'default',
         background: 'var(--marca-tinte)',
         display: 'flex',
         alignItems: 'center',
@@ -83,7 +84,7 @@ export default function PlatoCard({
         ) : plato.nombre.charAt(0)}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div onClick={() => sePide && onOpenDetalle()} style={{ cursor: sePide ? 'pointer' : 'default' }}>
+        <div>
           <div style={{
             fontSize: '13px',
             fontWeight: 500,
@@ -196,9 +197,14 @@ export default function PlatoCard({
             )}
           </div>
           {plato.disponible
-            ? (cerrado || (plato.variantes && plato.variantes.length > 0)
-                ? null // Card click abre el modal; sin Qty inline para platos con variantes
-                : <QtyControl {...qtyProps(esEstePlatoElDia ? makeCartKey(plato.id, undefined, 'dia') : plato.id)} />)
+            ? (cerrado
+                ? null
+                : platoTieneVariantes
+                  // Con variantes el + lleva al detalle, donde se elige cuál. No
+                  // muestra cantidad: el pedido se cuenta por variante.
+                  ? <QtyControl count={0} color={color} onRemove={() => {}}
+                      onAdd={(e) => { e.stopPropagation(); onOpenDetalle() }} />
+                  : <div onClick={(e) => e.stopPropagation()}><QtyControl {...qtyProps(esEstePlatoElDia ? makeCartKey(plato.id, undefined, 'dia') : plato.id)} /></div>)
             : <span style={{ fontSize: '10px', color: 'var(--tema-peligro)', fontWeight: 500 }}>Agotado</span>}
         </div>
       </div>

@@ -3,8 +3,8 @@ import { envolverHtml, escaparHtml } from './base'
 import { notaBajadaGratis } from './bajadaGratis'
 import type { EmailRenderizado } from './bienvenida'
 
-// Correo de cambio agendado YA APLICADO (F4.b-2). Lo dispara el cron el día en
-// que se cumple fecha_cambio_programado. Distinto de cambioPlan.ts: aquí el
+// Correo de cambio agendado YA APLICADO (F4.b-2). Lo dispara el cron cuando ya
+// pasó fecha_cambio_programado, el último día pagado (CIERRE 9). Distinto de cambioPlan.ts: aquí el
 // usuario pidió este cambio hace semanas, así que el copy lo RECUERDA en vez de
 // anunciarlo como novedad ("como lo programaste"), y no vuelve a explicar la
 // bajada como si fuera una decisión de hoy.
@@ -17,7 +17,7 @@ export function cambioAplicado(p: { planAnterior: string; planNuevo: string; gra
   const urlSuscripcion = `${PUBLIC_BASE_URL}/suscripcion`
 
   const titulo = `Tu plan cambió a ${nombreNuevo}`
-  const entrada = `Como lo programaste, hoy terminó tu ciclo del plan ${nombreAnterior} y tu cuenta pasó a ${nombreNuevo}. Usaste tu plan hasta el último día pagado.`
+  const entrada = `Como lo programaste, terminó tu ciclo del plan ${nombreAnterior} y tu cuenta pasó a ${nombreNuevo}. Usaste tu plan hasta el último día pagado.`
   const nota =
     p.planNuevo === 'gratis'
       ? notaBajadaGratis(p.planAnterior, p.graciaHasta, p.fuePago)

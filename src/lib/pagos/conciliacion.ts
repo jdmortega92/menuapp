@@ -43,6 +43,8 @@ export function plazoPendienteVencido(ultimoCobroEn: string | null | undefined, 
  *  Sin datos personales ni secretos: ids nuestros y de Wompi, y el motivo. */
 export interface FilaRevision {
   restauranteId: string
+  /** fuentes_pago.id: es lo que pide resolver_cobro_revision (CIERRE 9). */
+  fuenteId?: string
   motivo: string
   referencia: string | null
   txId: string | null
@@ -70,7 +72,8 @@ export type DecisionConciliacion =
 
 /** Primer paso, sin red: hay con que preguntarle a Wompi? Sin tx id (el proceso
  *  murio entre el reclamo y el POST, o la escritura del id fallo) no hay
- *  consulta posible: la busqueda por referencia queda para 5c. */
+ *  consulta por id: la busqueda por referencia solo se usa en el cron, en el
+ *  momento del 422, porque Wompi no la documenta (CIERRE 9). */
 export function decidirInicio(fila: FilaConciliable): DecisionConciliacion {
   if (!fila.ultimo_cobro_tx_id) return { accion: 'revision', motivo: 'sin tx id' }
   if (!esIdTransaccionValido(fila.ultimo_cobro_tx_id)) return { accion: 'revision', motivo: 'tx id invalido' }

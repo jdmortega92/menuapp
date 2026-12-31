@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { ChevronDown, Lock, ImagePlus, ArrowRight, Check } from 'lucide-react'
 import Icono from '@/components/ui/Icono'
 import Boton from '@/components/ui/Boton'
@@ -11,6 +11,7 @@ import { useConfigRestaurante } from '@/hooks/data/useConfigRestaurante'
 import { useHorarios } from '@/hooks/data/useHorarios'
 import { useCategoriasYPlatos } from '@/hooks/data/useCategoriasYPlatos'
 import { createClient } from '@/lib/supabase-browser'
+import { guardarHorarios } from '@/lib/guardarHorarios'
 import TimePicker from '@/components/ui/TimePicker'
 import CropModal from '@/components/ui/CropModal'
 import TimeRangeHelper from '@/components/ui/TimeRangeHelper'
@@ -35,13 +36,15 @@ export default function ConfigPage() {
   const esPro = plan === 'pro'
 
   const { data: configData, error: errorConfig, mutate: mutateConfig } = useConfigRestaurante(rest?.id)
-  const { data: horariosData, mutate: mutateHorarios } = useHorarios(rest?.id)
+  const { data: horariosData, error: errorHorarios, mutate: mutateHorarios } = useHorarios(rest?.id)
   const { data: catsAndPlatosData, error: errorCyp, mutate: mutateCyp } = useCategoriasYPlatos(rest?.id)
 
   const cargandoConfig = !configData || !horariosData || !catsAndPlatosData
   // Falló y no hay nada cargado: sin esto, "Cargando..." no terminaría nunca.
   const fallaConfig = !!errorConfig && configData === undefined
   const fallaCyp = !!errorCyp && catsAndPlatosData === undefined
+  // Sin esto el editor mostraría el horario de ejemplo, y guardarlo pisaría el real.
+  const fallaHorarios = !!errorHorarios && horariosData === undefined
 
   const categoriasDisponibles = useMemo(
     () => catsAndPlatosData?.categorias.map(c => ({ id: c.id, nombre: c.nombre })) ?? [],
@@ -85,6 +88,10 @@ export default function ConfigPage() {
   ])
   const [guardandoHorarios, setGuardandoHorarios] = useState(false)
   const [guardadoHorarios, setGuardadoHorarios] = useState(false)
+  const [errorGuardarHorarios, setErrorHorarios] = useState<string | null>(null)
+  const guardandoHorariosRef = useRef(false)
+  const horariosSinGuardar = useRef(false)
+  const edicionHorarios = useRef(0)
   const [mostrarConfirmarEliminar, setMostrarConfirmarEliminar] = useState(false)
   // Desde que se manda el pedido de borrado (CIERRE 8). Vive aquí porque a mitad de
   // camino `rest` desaparece y el resto de la página ya no tiene qué mostrar.
@@ -149,7 +156,8 @@ export default function ConfigPage() {
 
   // Seed horarios local state (preserve day-of-week sort)
   useEffect(() => {
-    if (!horariosData || horariosData.length === 0) return
+    // Con cambios sin guardar manda lo que hay en pantalla (CIERRE 9).
+    if (!horariosData || horariosData.length === 0 || horariosSinGuardar.current) return
     const diasOrden = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
     const horariosOrdenados = diasOrden.map(dia => {
       const h = horariosData.find((x) => x.dia === dia)
@@ -373,29 +381,41 @@ export default function ConfigPage() {
     setBorrado({ restauranteId, estado: r })
   }
 
-  async function guardarHorarios() {
-    if (!rest?.id) return
+  function editarHorario(i: number, cambio: Partial<(typeof horarios)[number]>) {
+    edicionHorarios.current++
+    horariosSinGuardar.current = true
+    setGuardadoHorarios(false)
+    setHorarios(actual => actual.map((h, j) => (j === i ? { ...h, ...cambio } : h)))
+  }
+
+  async function handleGuardarHorarios() {
+    // El ref, no el estado: un doble toque llega antes de que React pinte.
+    if (!rest?.id || guardandoHorariosRef.current) return
+    guardandoHorariosRef.current = true
+    const edicion = edicionHorarios.current
+    // Desde ya: un guardado a medias cambia la base, y la siguiente lectura no
+    // puede pisar lo que está en pantalla.
+    horariosSinGuardar.current = true
     setGuardandoHorarios(true)
-    const supabase = createClient()
-
-    // Borrar horarios existentes
-    await supabase.from('horarios').delete().eq('restaurante_id', rest.id)
-
-    // Insertar nuevos
-    await supabase.from('horarios').insert(
-      horarios.map(h => ({
-        restaurante_id: rest.id,
-        dia: h.dia,
-        hora_apertura: h.hora_apertura,
-        hora_cierre: h.hora_cierre,
-        cerrado: h.cerrado,
-      }))
-    )
-    await mutateHorarios()
-
-    setGuardandoHorarios(false)
-    setGuardadoHorarios(true)
-    setTimeout(() => setGuardadoHorarios(false), 2000)
+    setGuardadoHorarios(false)
+    setErrorHorarios(null)
+    try {
+      if (!(await guardarHorarios(createClient(), rest.id, horarios))) {
+        setErrorHorarios('No pudimos guardar tu horario. Lo que escribiste sigue aquí: revisa tu conexión e intenta de nuevo.')
+        return
+      }
+      // Si siguió editando mientras se guardaba, eso todavía no está guardado.
+      if (edicionHorarios.current === edicion) {
+        horariosSinGuardar.current = false
+        setGuardadoHorarios(true)
+        setTimeout(() => setGuardadoHorarios(false), 2000)
+      }
+      // Solo refresca la caché: ya quedó guardado aunque esta lectura falle.
+      mutateHorarios().catch(console.error)
+    } finally {
+      guardandoHorariosRef.current = false
+      setGuardandoHorarios(false)
+    }
   }
   function toggleSeccion(id: string) {
     setSeccionActiva(seccionActiva === id ? null : id)
@@ -481,12 +501,12 @@ export default function ConfigPage() {
   if (borrado) return <ResultadoEliminar estado={borrado.estado} onReintentar={eliminarCuenta} />
 
   // errorRestaurante: sin rest.id las otras lecturas ni arrancan (CIERRE 6b).
-  if (!cargandoAuth && usuario && (errorRestaurante || fallaConfig || fallaCyp)) {
+  if (!cargandoAuth && usuario && (errorRestaurante || fallaConfig || fallaCyp || fallaHorarios)) {
     return (
       <ErrorCarga
         titulo="No pudimos cargar tu configuración"
         detalle="Revisa tu conexión e intenta de nuevo."
-        onReintentar={() => Promise.all([errorRestaurante && mutateRestaurante(), fallaConfig && mutateConfig(), fallaCyp && mutateCyp()])}
+        onReintentar={() => Promise.all([errorRestaurante && mutateRestaurante(), fallaConfig && mutateConfig(), fallaCyp && mutateCyp(), fallaHorarios && mutateHorarios()])}
       />
     )
   }
@@ -1125,11 +1145,7 @@ export default function ConfigPage() {
                         {h.cerrado ? 'Cerrado' : 'Abierto'}
                       </span>
                       <div
-                        onClick={() => {
-                          const nuevo = [...horarios]
-                          nuevo[i] = { ...nuevo[i], cerrado: !nuevo[i].cerrado }
-                          setHorarios(nuevo)
-                        }}
+                        onClick={() => editarHorario(i, { cerrado: !h.cerrado })}
                         style={{
                           width: '36px',
                           height: '20px',
@@ -1165,11 +1181,7 @@ export default function ConfigPage() {
                     }}>
                       <TimePicker
                         value={h.hora_apertura}
-                        onChange={(v) => {
-                          const nuevo = [...horarios]
-                          nuevo[i] = { ...nuevo[i], hora_apertura: v }
-                          setHorarios(nuevo)
-                        }}
+                        onChange={(v) => editarHorario(i, { hora_apertura: v })}
                       />
                       <span style={{
                         color: 'var(--text-tertiary)',
@@ -1177,11 +1189,7 @@ export default function ConfigPage() {
                       }}>—</span>
                       <TimePicker
                         value={h.hora_cierre}
-                        onChange={(v) => {
-                          const nuevo = [...horarios]
-                          nuevo[i] = { ...nuevo[i], hora_cierre: v }
-                          setHorarios(nuevo)
-                        }}
+                        onChange={(v) => editarHorario(i, { hora_cierre: v })}
                       />
                     </div>
                   )}
@@ -1190,7 +1198,10 @@ export default function ConfigPage() {
                   )}
                 </div>
               ))}
-              <Boton onClick={guardarHorarios} style={{ width: '100%', marginTop: '14px' }}>
+              {errorGuardarHorarios && (
+                <div role="alert" style={{ fontSize: '12px', color: 'var(--color-danger)', marginTop: '12px' }}>{errorGuardarHorarios}</div>
+              )}
+              <Boton onClick={handleGuardarHorarios} disabled={guardandoHorarios} style={{ width: '100%', marginTop: '14px' }}>
                 {guardandoHorarios ? 'Guardando...' : guardadoHorarios ? <><Icono icono={Check} size={14} /> Guardado</> : 'Guardar horarios'}
               </Boton>
             </div>

@@ -17,7 +17,11 @@ import { esIdTransaccionValido } from './pagos/transaccion'
 //   POST /v1/payment_sources         -> PRIVADA. Probado en el spike F4.c-2/Q1:
 //        sin auth -> 401 INVALID_ACCESS_TOKEN; con pub_test_ -> 401 "Solicitud
 //        no autorizada"; con prv_test_ -> 201. Igual el GET de la fuente.
-//   POST /v1/transactions            -> PRIVADA. No se usa en F4.c-4 (es F4.c-5).
+//   GET  /v1/tokens/nequi/{token}    -> PUBLICA, como su POST (CIERRE 9).
+//   GET  /v1/payment_sources/{id}    -> PRIVADA (CIERRE 9).
+//   POST /v1/transactions            -> PRIVADA. El cobro automatico del cron.
+//   GET  /v1/transactions?reference= -> PRIVADA. SIN CONFIRMAR en la doc de Wompi
+//        (CIERRE 9): ver buscarTransaccionesPorReferencia.
 //   GET  /v1/transactions/{id}       -> PRIVADA (consulta de una transaccion; el
 //        retorno del checkout, CIERRE 5a). Sin llave o con la publica Wompi
 //        responde 404 NOT_FOUND_ERROR aun si la transaccion existe (smoke 5a).
@@ -54,7 +58,24 @@ export function credencialesListas(etiqueta: string, necesita: Llave[]): boolean
 /** Resultado uniforme: las rutas deciden que responder, nadie lanza. */
 export type ResultadoWompi<T> =
   | { ok: true; datos: T }
-  | { ok: false; status: number; mensaje: string }
+  | {
+      ok: false
+      status: number
+      mensaje: string
+      /** Un 422 por referencia ya usada, o que no dice por que (CIERRE 9). */
+      referenciaRepetida?: true
+    }
+
+/** true si un 422 habla de la referencia o si no se puede saber de que habla.
+ *  Wompi responde error.messages = { reference: ["La referencia ya ha sido
+ *  usada"] }. Ante la duda es true: tratar una referencia repetida como rechazo
+ *  le diria al dueno "no se te cobro nada" cuando quiza si se le cobro. Los
+ *  mensajes se miran, nunca se loguean: pueden traer datos del usuario. */
+function hablaDeLaReferencia(cuerpo: unknown): boolean {
+  const mensajes = (cuerpo as { error?: { messages?: unknown } } | null)?.error?.messages
+  if (!mensajes || typeof mensajes !== 'object' || Object.keys(mensajes).length === 0) return true
+  return 'reference' in mensajes || /referencia|reference/i.test(JSON.stringify(mensajes))
+}
 
 // LIMITE DE TIEMPO (CIERRE 6b, N7) de cada peticion, cuerpo de la respuesta
 // incluido. Al vencer se devuelve status 0, igual que una red caida: en un cobro
@@ -134,7 +155,12 @@ async function pedir<T>(p: {
     // STATUS y el TIPO de error, jamas el payload completo.
     const tipo = (cuerpo as { error?: { type?: string } } | null)?.error?.type ?? 'sin tipo'
     console.error(`[${p.etiqueta}] ${sello} -> ${res.status} (${tipo})`)
-    return { ok: false, status: res.status, mensaje: tipo }
+    return {
+      ok: false,
+      status: res.status,
+      mensaje: tipo,
+      ...(res.status === 422 && hablaDeLaReferencia(cuerpo) ? { referenciaRepetida: true as const } : {}),
+    }
   }
 
   console.info(`[${p.etiqueta}] ${sello} -> ${res.status}`)
@@ -227,6 +253,24 @@ export async function crearTokenNequi(
   })
 }
 
+/** Consulta un token que ya creamos (CIERRE 9): sirve cuando el webhook de la
+ *  aprobacion no llego. El token va en el path, asi que se valida antes. */
+export async function consultarTokenNequi(
+  tokenId: string,
+  etiqueta: string
+): Promise<ResultadoWompi<TokenNequi>> {
+  if (!/^[A-Za-z0-9_-]{8,200}$/.test(tokenId)) {
+    return { ok: false, status: 400, mensaje: 'Token invalido' }
+  }
+  return pedir<TokenNequi>({
+    metodo: 'GET',
+    ruta: '/tokens/nequi/{token}',
+    path: `/tokens/nequi/${tokenId}`,
+    llave: 'publica',
+    etiqueta,
+  })
+}
+
 // ── Fuente de pago ───────────────────────────────────────────────────────
 // LLAVE PRIVADA, sin alternativa: probado en el spike (F4.c-2/Q1). Es lo que
 // obliga a que el enrolamiento sea 100% server-side.
@@ -261,6 +305,18 @@ export async function crearFuenteNequi(
   })
 }
 
+/** Estado actual de una fuente ya creada (CIERRE 9). */
+export async function consultarFuente(id: number, etiqueta: string): Promise<ResultadoWompi<FuenteWompi>> {
+  if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, status: 400, mensaje: 'Id de fuente invalido' }
+  return pedir<FuenteWompi>({
+    metodo: 'GET',
+    ruta: '/payment_sources/{id}',
+    path: `/payment_sources/${id}`,
+    llave: 'privada',
+    etiqueta,
+  })
+}
+
 // ── Cobro contra una fuente guardada (F4.c-5) ────────────────────────────
 // LLAVE PRIVADA. Es la UNICA funcion de todo el repo que mueve dinero sin un
 // humano delante, y por eso su contrato es deliberadamente angosto:
@@ -278,9 +334,9 @@ export async function crearFuenteNequi(
 //     sola llamada por cobro y no necesita releer /merchants.
 //   - reference repetida -> 422. Es una FUNCION, no un fallo: ver
 //     construirReferenciaAutomatica.
-// recurrent:true declara el cobro como recurrente (COF). El sandbox lo acepta
-// pero no lo refleja (procesador CARD_SANDBOX, no RBM): eso solo se verifica en
-// produccion.
+// recurrent:true declara el cobro como recurrente (COF). Es de TARJETAS: con
+// Nequi la clave no viaja (CIERRE 9). El sandbox lo acepta pero no lo refleja
+// (procesador CARD_SANDBOX, no RBM): eso solo se verifica en produccion.
 
 export interface TransaccionWompi {
   id: string
@@ -295,6 +351,8 @@ export async function cobrarConFuente(
     customerEmail: string
     paymentSourceId: number
     signature: string
+    /** Solo true si la fuente es una tarjeta. */
+    recurrente?: boolean
   },
   etiqueta: string
 ): Promise<ResultadoWompi<TransaccionWompi>> {
@@ -309,7 +367,7 @@ export async function cobrarConFuente(
       customer_email: p.customerEmail,
       reference: p.reference,
       payment_source_id: p.paymentSourceId,
-      recurrent: true,
+      ...(p.recurrente === true ? { recurrent: true } : {}),
       signature: p.signature,
     },
     limiteMs: LIMITE_COBRO_MS,
@@ -344,4 +402,39 @@ export async function obtenerTransaccion(
     llave: 'privada',
     etiqueta,
   })
+}
+
+// ── Busqueda por referencia (CIERRE 9) ───────────────────────────────────
+// SIN CONFIRMAR en la documentacion de Wompi (scripts/probar-wompi.mjs lo mide
+// en sandbox). Por eso vive en UNA sola funcion y desconfia de todo:
+//   - 'encontradas': solo las que traen EXACTAMENTE la referencia pedida;
+//   - 'ninguna': respondio 200 con una lista VACIA;
+//   - 'no_sirve': cualquier otra cosa. Incluye una lista llena de OTRAS
+//     referencias: quiere decir que Wompi ignoro el filtro y su silencio sobre
+//     la nuestra no prueba nada. Quien llama no hace nada con esto.
+
+export type BusquedaPorReferencia =
+  | { tipo: 'encontradas'; transacciones: WompiTransaction[] }
+  | { tipo: 'ninguna' }
+  | { tipo: 'no_sirve'; status: number }
+
+export async function buscarTransaccionesPorReferencia(
+  referencia: string,
+  etiqueta: string
+): Promise<BusquedaPorReferencia> {
+  if (!referencia || !credencialesListas(etiqueta, ['privada'])) return { tipo: 'no_sirve', status: 0 }
+  const res = await pedir<unknown>({
+    metodo: 'GET',
+    ruta: '/transactions?reference=',
+    path: `/transactions?reference=${encodeURIComponent(referencia)}`,
+    llave: 'privada',
+    etiqueta,
+  })
+  if (!res.ok) return { tipo: 'no_sirve', status: res.status }
+  if (!Array.isArray(res.datos)) return { tipo: 'no_sirve', status: 200 }
+  if (res.datos.length === 0) return { tipo: 'ninguna' }
+  const propias = (res.datos as (WompiTransaction | null)[]).filter(
+    (t): t is WompiTransaction => t?.reference === referencia && esIdTransaccionValido(t.id)
+  )
+  return propias.length > 0 ? { tipo: 'encontradas', transacciones: propias } : { tipo: 'no_sirve', status: 200 }
 }
